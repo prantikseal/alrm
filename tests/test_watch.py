@@ -425,6 +425,20 @@ def test_given_platform_and_alarm_when_building_notify_argv_then_uses_fixed_argv
     assert build_os_notify_argv("win32", alarm) is None
 
 
+def test_given_fractional_timestamp_when_building_notify_argv_then_omits_microseconds() -> None:
+    alarm = _alarm(
+        "aaaaaaaa",
+        trigger=datetime(2026, 12, 23, 1, 30, 0, 654321, tzinfo=UTC),
+        label="Focus",
+    )
+
+    argv = build_os_notify_argv("linux", alarm)
+
+    assert argv is not None
+    assert argv[2] == "Focus (aaaaaaaa) at 2026-12-23T01:30:00+00:00"
+    assert "654321" not in argv[2]
+
+
 def test_given_exec_command_when_parsing_then_splits_or_raises() -> None:
     assert parse_exec_command("echo 'hello world' --flag") == ["echo", "hello world", "--flag"]
 

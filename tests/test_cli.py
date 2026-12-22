@@ -111,7 +111,7 @@ def test_given_set_when_human_then_prints_single_line(
         r"scheduled [0-9a-f]{8} 2026-12-23T12:30:00\+05:30 Asia/Kolkata Deep work",
         lines[0],
     )
-    assert lines[1] == "Rings in 21h. Keep 'alrm watch' running to hear it."
+    assert lines[1] == "Rings in 21h. alrm watch must be running to hear it."
 
 
 def test_given_invalid_set_inputs_when_json_then_typed_error_envelopes(
@@ -123,6 +123,7 @@ def test_given_invalid_set_inputs_when_json_then_typed_error_envelopes(
         (["set", "24:00", "--tz", "UTC", "--json"], "INVALID_TIME"),
         (["set", "07:00", "--tz", "Mars/Olympus", "--json"], "INVALID_TIMEZONE"),
         (["set", "07:00", "--label", "   ", "--tz", "UTC", "--json"], "INVALID_ALARM"),
+        (["set", "07:00", "--label", "Bad\nLabel", "--tz", "UTC", "--json"], "INVALID_ALARM"),
     ]
 
     for arguments, expected_code in cases:
@@ -485,6 +486,49 @@ def test_given_env_store_and_store_flag_when_setting_then_precedence_applies(
     explicit_alarms = json.loads(capsys.readouterr().out)["alarms"]
     assert len(explicit_alarms) == 1
     assert explicit_alarms[0]["next_trigger_at"] == "2026-12-22T12:00:00+00:00"
+
+
+def test_given_fractional_timestamp_when_displaying_then_microseconds_are_omitted(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(
+        state_path,
+        [
+            _alarm(
+                "aaaaaaaa",
+                AlarmStatus.SCHEDULED,
+                datetime(2026, 12, 23, 1, 30, 0, 123456, tzinfo=UTC),
+                "Micro",
+            )
+        ],
+    )
+
+    assert main(["--store", str(state_path), "list"], clock=_clock()) == 0
+    human = capsys.readouterr()
+    rows = human.out.strip().splitlines()
+    assert rows[1].split() == [
+        "scheduled",
+        "aaaaaaaa",
+        "2026-12-23T01:30:00+00:00",
+        "UTC",
+        "Micro",
+    ]
+    assert "123456" not in human.out
+
+    assert main(["--store", str(state_path), "list", "--json"], clock=_clock()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["alarms"][0]["next_trigger_at"] == "2026-12-23T01:30:00+00:00"
+
+    assert main(["--store", str(state_path), "watch", "--once"], clock=_clock()) == 0
+    watch_output = capsys.readouterr()
+    assert watch_output.out == (
+        "Watching 1 alarm. Next trigger: 2026-12-23T01:30:00+00:00 (aaaaaaaa).\n"
+    )
+    assert "123456" not in watch_output.out
+    persisted = JsonAlarmStore(state_path).load_all()[0]
+    assert persisted.next_trigger_at.microsecond == 123456
 
 
 def test_given_misspelled_command_when_running_main_then_suggests_without_running(

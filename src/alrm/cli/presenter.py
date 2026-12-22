@@ -11,23 +11,27 @@ from alrm.types import Alarm
 _TABLE_HEADERS = ["STATUS", "ID", "NEXT_TRIGGER", "TIMEZONE", "LABEL"]
 
 
+def format_local_time(alarm: Alarm) -> str:
+    return alarm.next_trigger_at.astimezone(ZoneInfo(alarm.timezone)).isoformat(timespec="seconds")
+
+
+def format_utc_time(alarm: Alarm) -> str:
+    return alarm.next_trigger_at.astimezone(UTC).isoformat(timespec="seconds")
+
+
 def alarm_to_dict(alarm: Alarm) -> dict[str, object]:
     return {
         "id": alarm.id,
         "label": alarm.label,
         "timezone": alarm.timezone,
         "status": alarm.status.value,
-        "next_trigger_at": alarm.next_trigger_at.astimezone(UTC).isoformat(),
+        "next_trigger_at": format_utc_time(alarm),
     }
-
-
-def _local_iso(alarm: Alarm) -> str:
-    return alarm.next_trigger_at.astimezone(ZoneInfo(alarm.timezone)).isoformat()
 
 
 def format_alarm_line(alarm: Alarm) -> str:
     label = alarm.label if alarm.label is not None else "-"
-    return f"{alarm.status.value} {alarm.id} {_local_iso(alarm)} {alarm.timezone} {label}"
+    return f"{alarm.status.value} {alarm.id} {format_local_time(alarm)} {alarm.timezone} {label}"
 
 
 def format_duration(delta: timedelta) -> str:
@@ -50,7 +54,7 @@ def format_duration(delta: timedelta) -> str:
 
 
 def format_set_feedback(remaining: timedelta) -> str:
-    return f"Rings in {format_duration(remaining)}. Keep 'alrm watch' running to hear it."
+    return f"Rings in {format_duration(remaining)}. alrm watch must be running to hear it."
 
 
 def format_watch_header(alarms: Sequence[Alarm]) -> str:
@@ -58,14 +62,20 @@ def format_watch_header(alarms: Sequence[Alarm]) -> str:
         return "Watching 0 alarms. Next trigger: none."
     noun = "alarm" if len(alarms) == 1 else "alarms"
     first = alarms[0]
-    return f"Watching {len(alarms)} {noun}. Next trigger: {_local_iso(first)} ({first.id})."
+    return f"Watching {len(alarms)} {noun}. Next trigger: {format_local_time(first)} ({first.id})."
 
 
 def format_alarm_list(alarms: Sequence[Alarm]) -> str:
     if not alarms:
         return "No alarms."
     rows = [
-        [alarm.status.value, alarm.id, _local_iso(alarm), alarm.timezone, alarm.label or "-"]
+        [
+            alarm.status.value,
+            alarm.id,
+            format_local_time(alarm),
+            alarm.timezone,
+            alarm.label or "-",
+        ]
         for alarm in alarms
     ]
     table_rows = [_TABLE_HEADERS, *rows]

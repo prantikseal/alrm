@@ -222,6 +222,8 @@ def test_given_invalid_alarm_fields_when_saving_then_raises_and_preserves_existi
     invalid_cases = [
         _alarm(alarm_id="NOTHEX!!"),
         _alarm(label="   "),
+        _alarm(label="Bad\nlabel"),
+        _alarm(label="Bad\tlabel"),
         _alarm(timezone_name="Mars/Olympus"),
         _alarm(next_trigger_at=datetime(2026, 12, 23, 1, 30)),
         _alarm(status=cast(AlarmStatus, "scheduled")),
@@ -331,6 +333,8 @@ def test_given_corrupt_or_invalid_json_when_loading_then_storage_error_and_file_
         {"version": 1, "alarms": [{**valid_record, "extra": "x"}]},
         {"version": 1, "alarms": [{**valid_record, "id": "NOTHEX!!"}]},
         {"version": 1, "alarms": [{**valid_record, "label": "   "}]},
+        {"version": 1, "alarms": [{**valid_record, "label": "Bad\nLabel"}]},
+        {"version": 1, "alarms": [{**valid_record, "label": "Bad\tLabel"}]},
         {"version": 1, "alarms": [{**valid_record, "label": 7}]},
         {"version": 1, "alarms": [{**valid_record, "timezone": "Mars/Olympus"}]},
         {"version": 1, "alarms": [{**valid_record, "status": "paused"}]},

@@ -6,7 +6,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from alrm.errors import InvalidAlarmError, InvalidTimeError
+from alrm.errors import InvalidTimeError
 from alrm.internal import reader, writer
 from alrm.internal.store import JsonAlarmStore
 from alrm.internal.util import (
@@ -16,6 +16,7 @@ from alrm.internal.util import (
     next_absolute_trigger,
     parse_set_time,
     resolve_timezone_name,
+    validate_label,
 )
 from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock, Notifier, Sleeper, SoundPlayer
 
@@ -49,8 +50,7 @@ class AlarmService:
         label: str | None = None,
         timezone_name: str | None = None,
     ) -> Alarm:
-        if label is not None and not label.strip():
-            raise InvalidAlarmError("alarm label must not be blank")
+        validate_label(label)
         resolved_timezone = resolve_timezone_name(timezone_name)
         now_utc = self._now_utc()
         scheduled = parse_set_time(time_text)

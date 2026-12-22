@@ -4,21 +4,17 @@ import shlex
 import subprocess
 import sys
 from typing import TextIO
-from zoneinfo import ZoneInfo
 
+from alrm.cli.presenter import format_local_time
 from alrm.errors import InvalidAlarmError
 from alrm.types import Alarm
 
 _COMMAND_TIMEOUT_SECONDS = 10.0
 
 
-def _local_iso(alarm: Alarm) -> str:
-    return alarm.next_trigger_at.astimezone(ZoneInfo(alarm.timezone)).isoformat()
-
-
 def _alert_message(alarm: Alarm) -> str:
     label = alarm.label if alarm.label is not None else "Alarm"
-    return f"{label} ({alarm.id}) at {_local_iso(alarm)}"
+    return f"{label} ({alarm.id}) at {format_local_time(alarm)}"
 
 
 def build_os_notify_argv(platform_name: str, alarm: Alarm) -> list[str] | None:

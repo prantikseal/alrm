@@ -261,6 +261,20 @@ def test_given_invalid_set_inputs_when_setting_then_typed_errors_raise_without_s
     assert tracking.save_calls == 0
 
 
+def test_given_control_characters_in_label_when_setting_then_invalid_alarm_without_saving() -> None:
+    inner = InMemoryAlarmStore()
+    tracking = TrackingStore(inner)
+    service = AlarmService(tracking, clock=FakeClock(datetime(2026, 12, 22, 10, 36, tzinfo=UTC)))
+
+    for invalid_label in ["Bad\nlabel", "Bad\rlabel", "Bad\tlabel", "\x1b[31mred"]:
+        with pytest.raises(InvalidAlarmError) as error_info:
+            service.set_alarm("+1m", label=invalid_label, timezone_name="UTC")
+        assert "control characters" in error_info.value.message
+
+    assert inner.load_all() == []
+    assert tracking.save_calls == 0
+
+
 def test_given_mixed_statuses_when_listing_then_filters_sorts_and_includes_all() -> None:
     early = datetime(2026, 12, 23, 0, 30, tzinfo=UTC)
     initial = [

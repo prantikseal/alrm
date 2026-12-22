@@ -4,13 +4,14 @@ import os
 import re
 import secrets
 import time as time_module
+import unicodedata
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from datetime import time as datetime_time
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from alrm.errors import InvalidTimeError, InvalidTimezoneError
+from alrm.errors import InvalidAlarmError, InvalidTimeError, InvalidTimezoneError
 
 _ABSOLUTE_TIME_PATTERN = re.compile(
     r"^(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?::(?P<second>[0-9]{2}))?$"
@@ -23,6 +24,15 @@ _DURATION_PARTS = ("hours", "minutes", "seconds")
 
 class _DurationOverflowError(InvalidTimeError):
     pass
+
+
+def validate_label(label: str | None) -> None:
+    if label is None:
+        return
+    if not label.strip():
+        raise InvalidAlarmError("alarm label must not be blank")
+    if any(unicodedata.category(character) == "Cc" for character in label):
+        raise InvalidAlarmError("alarm label must not contain newlines or control characters")
 
 
 def parse_absolute_time(text: str) -> datetime_time:

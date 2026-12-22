@@ -1,9 +1,9 @@
 # SPEC-001: Alarm Domain Contract and Persistent Store
 
-> **Status:** Draft (awaiting human approval before implementation)  
-> **Author:** Prantik Kumar Seal  
-> **Reviewer / Approver:** Prantik Kumar Seal  
-> **Approval date:** Pending — required before any implementation code is written  
+> **Status:** Approved
+> **Author:** Prantik Kumar Seal
+> **Reviewer / Approver:** Prantik Kumar Seal
+> **Approval date:** 2026-12-22
 > **Related requirements:** `FR-1`, `FR-2`, `FR-3`, `FR-4`, `FR-5`, `FR-6`  
 > **Related ADRs:** `ADR-001`, `ADR-002`, `ADR-003`  
 > **Target PR:** PR 2 (`prantik/feat/alarm-domain-and-store`)

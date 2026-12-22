@@ -21,6 +21,10 @@ _DURATION_PATTERN = re.compile(
 _DURATION_PARTS = ("hours", "minutes", "seconds")
 
 
+class _DurationOverflowError(InvalidTimeError):
+    pass
+
+
 def parse_absolute_time(text: str) -> datetime_time:
     match = _ABSOLUTE_TIME_PATTERN.fullmatch(text)
     if match is None:
@@ -39,11 +43,14 @@ def parse_duration(text: str) -> timedelta:
         raise InvalidTimeError(
             f"invalid duration: {text!r}; expected forms like 2m, 1h30m, +2m, +1h30m, +45s"
         )
-    duration = timedelta(
-        hours=int(match.group("hours") or 0),
-        minutes=int(match.group("minutes") or 0),
-        seconds=int(match.group("seconds") or 0),
-    )
+    try:
+        duration = timedelta(
+            hours=int(match.group("hours") or 0),
+            minutes=int(match.group("minutes") or 0),
+            seconds=int(match.group("seconds") or 0),
+        )
+    except (OverflowError, ValueError) as error:
+        raise _DurationOverflowError("duration is too large") from error
     if duration <= timedelta(0):
         raise InvalidTimeError("duration must be greater than zero")
     return duration
@@ -54,6 +61,8 @@ def parse_set_time(text: str) -> timedelta | datetime_time:
         if _DURATION_PATTERN.fullmatch(text) is not None:
             return parse_duration(text)
         return parse_absolute_time(text)
+    except _DurationOverflowError:
+        raise
     except InvalidTimeError as error:
         raise InvalidTimeError(
             f"invalid time: {text!r}; expected a clock time like 07:00 (HH:MM) or "

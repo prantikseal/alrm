@@ -118,6 +118,33 @@ def test_given_duration_when_parsing_then_bare_and_plus_forms_parse_and_invalid_
             parse_duration(invalid)
 
 
+def test_given_huge_duration_when_setting_then_invalid_time_error_without_saving() -> None:
+    inner = InMemoryAlarmStore()
+    tracking = TrackingStore(inner)
+    service = AlarmService(tracking, clock=FakeClock(datetime(2026, 12, 22, 10, 36, tzinfo=UTC)))
+
+    for huge in ["999999999999999999999h", "100000000h", "9" * 5000 + "s"]:
+        with pytest.raises(InvalidTimeError) as error_info:
+            service.set_alarm(huge, timezone_name="UTC")
+        assert "too large" in error_info.value.message
+
+    assert inner.load_all() == []
+    assert tracking.save_calls == 0
+
+
+def test_given_huge_minutes_when_snoozing_then_invalid_alarm_error_and_state_unchanged() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    initial = [_alarm("11111111", AlarmStatus.SCHEDULED)]
+    service, store, _clock = _service(initial, now=now)
+
+    for huge in [10**20, 10**10]:
+        with pytest.raises(InvalidAlarmError) as error_info:
+            service.snooze_alarm("11111111", huge)
+        assert "too large" in error_info.value.message
+
+    assert store.load_all() == initial
+
+
 def test_given_bare_and_plus_durations_when_setting_then_triggers_are_equivalent() -> None:
     now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
     bare_service, _store, _clock = _service(now=now)

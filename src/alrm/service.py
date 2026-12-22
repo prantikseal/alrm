@@ -55,7 +55,10 @@ class AlarmService:
         now_utc = self._now_utc()
         scheduled = parse_set_time(time_text)
         if isinstance(scheduled, timedelta):
-            trigger = now_utc + scheduled
+            try:
+                trigger = now_utc + scheduled
+            except OverflowError as error:
+                raise InvalidTimeError("duration is too large") from error
         else:
             trigger = next_absolute_trigger(scheduled, resolved_timezone, now_utc)
 

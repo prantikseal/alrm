@@ -137,6 +137,26 @@ def test_given_invalid_set_inputs_when_json_then_typed_error_envelopes(
     assert not state_path.exists()
 
 
+def test_given_huge_duration_when_cli_set_then_invalid_time_envelope_without_state(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+
+    for huge in ["999999999999999999999h", "100000000h"]:
+        code = main(
+            ["--store", str(state_path), "set", huge, "--tz", "UTC", "--json"],
+            clock=_clock(),
+        )
+        captured = capsys.readouterr()
+        assert code == 2
+        assert captured.err == ""
+        error = json.loads(captured.out)["error"]
+        assert error["code"] == "INVALID_TIME"
+        assert "too large" in error["message"]
+    assert not state_path.exists()
+
+
 def test_given_domain_error_when_human_then_prints_stderr_only(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -286,7 +306,7 @@ def test_given_snooze_when_json_then_uses_clock_and_validates_minutes(
     assert code == 1
     assert json.loads(captured.out)["error"]["code"] == "INVALID_ALARM_STATE"
 
-    for raw_minutes in ["abc", "0", "-1"]:
+    for raw_minutes in ["abc", "0", "-1", "999999999999999999999", "9" * 5000]:
         code = main(
             ["--store", str(state_path), "snooze", "bbbbbbbb", "--minutes", raw_minutes, "--json"],
             clock=_clock(),

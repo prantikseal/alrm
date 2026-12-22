@@ -2,16 +2,16 @@
 
 This lightweight matrix links product requirements (`docs/prd.md`), feature specifications (`docs/specs/`), architecture decisions (`docs/adr/`), implementation modules, automated tests, and PRs. It is updated in every PR that adds or changes a requirement, spec, module, or test.
 
-## Requirement Matrix (PR 3 Updated)
+## Requirement Matrix (PR 4 Updated)
 
 | Req ID | Feature Spec | ADRs | Implementation Module(s) | Automated Test(s) | Target PR | Status |
 |---|---|---|---|---|---|---|
-| `FR-1` (`set`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002`, `ADR-003` | PR 2: `types.py`, `errors.py`, `internal/store.py`; PR 3: `internal/util.py` (`parse_absolute_time`, `parse_relative_duration`, `resolve_timezone_name`, `next_absolute_trigger`, `generate_alarm_id`, `SystemClock`), `service.py` (`AlarmService.set_alarm`, `create_alarm_service`), `__init__.py`; PR 4: `cli/*` planned | PR 3: `tests/test_alarm_service.py` (`test_given_past_and_future_absolute_times_when_setting_then_rollover_rules_apply`, `test_given_relative_time_when_setting_then_uses_clock_now_and_records_timezone`, `test_given_dst_transitions_when_setting_wall_time_then_fold_zero_rules_apply`); PR 4: `test_cli.py` planned | PR 2, PR 3, PR 4 | In progress |
-| `FR-2` (`list`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002` | PR 2 foundation; PR 3: `internal/reader.py` (`list_alarms`), `service.py` (`AlarmService.list_alarms`); PR 4: `cli/presenter.py` planned | PR 3: `tests/test_alarm_service.py` (`test_given_mixed_statuses_when_listing_then_filters_sorts_and_includes_all`); PR 4: `test_cli.py` planned | PR 2, PR 3, PR 4 | In progress |
-| `FR-3` (`cancel`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002` | PR 2 foundation; PR 3: `internal/reader.py` (`resolve_alarm`), `internal/writer.py` (`cancel_alarm`), `service.py` (`AlarmService.cancel_alarm`); PR 4: `cli/handlers.py` planned | PR 3: `tests/test_alarm_service.py` (`test_given_id_prefixes_when_getting_alarm_then_resolves_or_raises_specific_errors`, `test_given_alarms_when_cancelling_then_state_rules_and_persistence_apply`); PR 4: `test_cli.py` planned | PR 2, PR 3, PR 4 | In progress |
-| `FR-4` (`snooze`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-003` | PR 2 foundation; PR 3: `internal/writer.py` (`snooze_alarm`), `service.py` (`AlarmService.snooze_alarm`); PR 4: `cli/handlers.py` planned | PR 3: `tests/test_alarm_service.py` (`test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_validates`); PR 4: `test_cli.py` planned | PR 2, PR 3, PR 4 | In progress |
-| `FR-5` (`dismiss`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001` | PR 2 foundation; PR 3: `internal/writer.py` (`dismiss_alarm`), `service.py` (`AlarmService.dismiss_alarm`); PR 4: `cli/handlers.py` planned | PR 3: `tests/test_alarm_service.py` (`test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply`); PR 4: `test_cli.py` planned | PR 2, PR 3, PR 4 | In progress |
-| `FR-6` (`watch`) | `SPEC-001`, `SPEC-002` (approved), `SPEC-003` (planned) | `ADR-001`, `ADR-002`, `ADR-003`, `ADR-004` | PR 2 foundation; PR 3: `internal/reader.py` (`find_due_alarms`), `internal/writer.py` (`mark_due_alarms_ringing`), `service.py` (`AlarmService.poll_due_alarms`); PR 5: `service.py` (`watch`), `cli/notifier.py` planned | PR 3: `tests/test_alarm_service.py` (`test_given_due_alarms_when_polling_then_rings_once_in_order_and_persists`, `test_given_no_due_alarms_when_polling_then_no_save_is_performed`), `test_given_mutating_operations_when_called_then_every_save_happens_under_lock`; PR 5: `test_watch.py` planned | PR 2, PR 3, PR 5 | In progress |
+| `FR-1` (`set`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002`, `ADR-003` | PR 2: `types.py`, `errors.py`, `internal/store.py`; PR 3: `internal/util.py`, `service.py` (`AlarmService.set_alarm`, `create_alarm_service`); PR 4: `cli/parser.py`, `cli/handlers.py`, `cli/presenter.py`, `cli/__init__.py` (`main`), `__main__.py` | PR 3: `tests/test_alarm_service.py` (rollover, relative, DST tests); PR 4: `tests/test_cli.py` (`test_given_set_when_json_then_emits_alarm_envelope`, `test_given_set_when_human_then_prints_single_line`, `test_given_env_store_and_store_flag_when_setting_then_precedence_applies`) | PR 2, PR 3, PR 4 | In progress |
+| `FR-2` (`list`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002` | PR 2 foundation; PR 3: `internal/reader.py` (`list_alarms`), `service.py` (`AlarmService.list_alarms`); PR 4: `cli/presenter.py` (`format_alarm_list`, `alarm_list_json`), `cli/handlers.py` | PR 3: `tests/test_alarm_service.py::test_given_mixed_statuses_when_listing_then_filters_sorts_and_includes_all`; PR 4: `tests/test_cli.py` (`test_given_empty_list_when_human_and_json_then_expected_output`, `test_given_multiple_alarms_when_listing_then_sorted_rows_and_all_filter`) | PR 2, PR 3, PR 4 | In progress |
+| `FR-3` (`cancel`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002` | PR 2 foundation; PR 3: `internal/reader.py` (`resolve_alarm`), `internal/writer.py` (`cancel_alarm`), `service.py` (`AlarmService.cancel_alarm`); PR 4: `cli/handlers.py` (`cancel` branch) | PR 3: `tests/test_alarm_service.py` (ID prefix + cancel tests); PR 4: `tests/test_cli.py::test_given_cancel_when_json_then_success_and_id_errors`, `test_given_domain_error_when_human_then_prints_stderr_only` | PR 2, PR 3, PR 4 | In progress |
+| `FR-4` (`snooze`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-003` | PR 2 foundation; PR 3: `internal/writer.py` (`snooze_alarm`), `service.py` (`AlarmService.snooze_alarm`); PR 4: `cli/handlers.py` (`_parse_minutes`, `snooze` branch) | PR 3: `tests/test_alarm_service.py::test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_validates`; PR 4: `tests/test_cli.py::test_given_snooze_when_json_then_uses_clock_and_validates_minutes` | PR 2, PR 3, PR 4 | In progress |
+| `FR-5` (`dismiss`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001` | PR 2 foundation; PR 3: `internal/writer.py` (`dismiss_alarm`), `service.py` (`AlarmService.dismiss_alarm`); PR 4: `cli/handlers.py` (`dismiss` branch) | PR 3: `tests/test_alarm_service.py::test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply`; PR 4: `tests/test_cli.py::test_given_dismiss_when_json_then_state_rules_apply` | PR 2, PR 3, PR 4 | In progress |
+| `FR-6` (`watch`) | `SPEC-001`, `SPEC-002` (approved), `SPEC-003` (planned) | `ADR-001`, `ADR-002`, `ADR-003`, `ADR-004` | PR 2 foundation; PR 3: `internal/reader.py` (`find_due_alarms`), `internal/writer.py` (`mark_due_alarms_ringing`), `service.py` (`AlarmService.poll_due_alarms`); PR 5: `service.py` (`watch`), `cli/notifier.py` planned | PR 3: `tests/test_alarm_service.py` (due polling/no-save/lock tests); PR 5: `test_watch.py` planned | PR 2, PR 3, PR 5 | In progress |
 
 ## PR 2 (`SPEC-001`) Acceptance Coverage
 
@@ -50,8 +50,18 @@ This lightweight matrix links product requirements (`docs/prd.md`), feature spec
 | `AC-002.12` | `tests/test_alarm_service.py::test_given_due_alarms_when_polling_then_rings_once_in_order_and_persists`, `test_given_no_due_alarms_when_polling_then_no_save_is_performed` |
 | `AC-002.13` | `tests/test_alarm_service.py::test_given_mutating_operations_when_called_then_every_save_happens_under_lock` |
 | `AC-002.14` | `tests/test_alarm_service.py::test_given_explicit_store_path_when_creating_service_then_json_state_persists` |
-| `AC-002.15`–`AC-002.20` | PR 4: `tests/test_cli.py`, `tests/test_architecture.py::test_given_real_alrm_package_when_checking_architecture_then_no_violations` (planned in PR 3 traceability update, implemented in PR 4) |
-| `AC-002.21` | `ruff`, `mypy`, and `pytest` gates in PR 3/PR 4 (see PR bodies) |
+| `AC-002.21` | `ruff`, `mypy`, and `pytest` gates (PR 3 and PR 4 bodies) |
+
+## PR 4 (`SPEC-002` CLI) Acceptance Coverage
+
+| Acceptance Criteria | Automated test(s) |
+|---|---|
+| `AC-002.15` | `tests/test_cli.py::test_given_set_when_json_then_emits_alarm_envelope`, `test_given_cancel_when_json_then_success_and_id_errors`, `test_given_snooze_when_json_then_uses_clock_and_validates_minutes`, `test_given_dismiss_when_json_then_state_rules_apply`, `test_given_env_store_and_store_flag_when_setting_then_precedence_applies` |
+| `AC-002.16` | `tests/test_cli.py::test_given_set_when_json_then_emits_alarm_envelope`, `test_given_cancel_when_json_then_success_and_id_errors`, `test_given_snooze_when_json_then_uses_clock_and_validates_minutes`, `test_given_dismiss_when_json_then_state_rules_apply`, `test_given_empty_list_when_human_and_json_then_expected_output`, `test_given_multiple_alarms_when_listing_then_sorted_rows_and_all_filter` |
+| `AC-002.17` | `tests/test_cli.py::test_given_invalid_set_inputs_when_json_then_typed_error_envelopes`, `test_given_cancel_when_json_then_success_and_id_errors`, `test_given_snooze_when_json_then_uses_clock_and_validates_minutes`, `test_given_dismiss_when_json_then_state_rules_apply` |
+| `AC-002.18` | `tests/test_cli.py::test_given_domain_error_when_human_then_prints_stderr_only`, `test_given_empty_list_when_human_and_json_then_expected_output`, `test_given_multiple_alarms_when_listing_then_sorted_rows_and_all_filter`, `test_given_set_when_human_then_prints_single_line` |
+| `AC-002.19` | `tests/test_cli.py::test_given_snooze_when_json_then_uses_clock_and_validates_minutes` |
+| `AC-002.20` | `tests/test_cli.py::test_given_python_module_when_running_help_then_exits_zero`, `test_given_missing_command_when_running_main_then_argparse_exits_2`, `tests/test_architecture.py::test_given_real_alrm_package_when_checking_architecture_then_no_violations` |
 
 ## Status Legend
 
@@ -63,6 +73,6 @@ This lightweight matrix links product requirements (`docs/prd.md`), feature spec
 ## Notes
 
 - `SPEC-001` was approved on 2026-12-22 and implemented in PR 2; `SPEC-002` was approved on 2026-12-22 and implemented across PR 3 (service core) and PR 4 (CLI); `SPEC-003` before PR 5.
-- PRs 4–6 replace remaining planned entries and module globs with exact symbols and test names, add PR numbers, and update status.
+- PRs 5–6 replace remaining planned entries and module globs with exact symbols and test names, add PR numbers, and update status.
 - Acceptance-criterion-level links live inside each `SPEC-NNN` traceability section; this file stays concise.
 - A requirement without an implementation path or test mapping is incomplete and blocks PR approval (quality gate G7).

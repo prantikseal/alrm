@@ -310,6 +310,69 @@ def test_given_id_prefixes_when_getting_alarm_then_resolves_or_raises_specific_e
         service.get_alarm("   ")
 
 
+def test_given_exact_label_when_resolving_then_case_insensitive_active_only_and_id_wins() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, trigger, "Standup"),
+        _alarm("bbbbbbbb", AlarmStatus.CANCELLED, trigger, "Standup"),
+        _alarm("cccccccc", AlarmStatus.SCHEDULED, trigger, "aaaa"),
+    ]
+    service, _store, _clock = _service(initial)
+
+    assert service.get_alarm("standup").id == "aaaaaaaa"
+    assert service.get_alarm("aaaa").id == "aaaaaaaa"
+
+    cancelled = service.cancel_alarm("STANDUP")
+    assert cancelled.id == "aaaaaaaa"
+    assert cancelled.status is AlarmStatus.CANCELLED
+    with pytest.raises(AlarmNotFoundError):
+        service.get_alarm("standup")
+
+
+def test_given_ambiguous_identifier_when_resolving_then_message_lists_ids_and_labels() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("abcdef01", AlarmStatus.SCHEDULED, trigger, "First"),
+        _alarm("abcdef02", AlarmStatus.SCHEDULED, trigger, "Second"),
+        _alarm("11111111", AlarmStatus.SCHEDULED, trigger, "Dup"),
+        _alarm("22222222", AlarmStatus.SCHEDULED, trigger, "dup"),
+        _alarm("33333333", AlarmStatus.CANCELLED, trigger, "dup"),
+    ]
+    service, _store, _clock = _service(initial)
+
+    with pytest.raises(AmbiguousAlarmIdError) as id_error:
+        service.get_alarm("abcdef")
+    id_message = id_error.value.message
+    assert "abcdef01 (First)" in id_message
+    assert "abcdef02 (Second)" in id_message
+
+    with pytest.raises(AmbiguousAlarmIdError) as label_error:
+        service.get_alarm("DUP")
+    label_message = label_error.value.message
+    assert "11111111 (Dup)" in label_message
+    assert "22222222 (dup)" in label_message
+    assert "33333333" not in label_message
+
+
+def test_given_labels_when_mutating_then_resolves_case_insensitively_for_actions() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("11111111", AlarmStatus.SCHEDULED, trigger, "Cancel Me"),
+        _alarm("22222222", AlarmStatus.SCHEDULED, trigger, "Snooze Me"),
+        _alarm("33333333", AlarmStatus.RINGING, trigger, "Dismiss Me"),
+        _alarm("44444444", AlarmStatus.CANCELLED, trigger, "Old"),
+    ]
+    service, _store, _clock = _service(initial, now=datetime(2026, 12, 22, 10, 0, tzinfo=UTC))
+
+    assert service.cancel_alarm("cancel me").id == "11111111"
+    snoozed = service.snooze_alarm("snooze me", 2)
+    assert snoozed.id == "22222222"
+    assert snoozed.status is AlarmStatus.SNOOZED
+    assert service.dismiss_alarm("DISMISS ME").id == "33333333"
+    with pytest.raises(AlarmNotFoundError):
+        service.cancel_alarm("old")
+
+
 def test_given_alarms_when_cancelling_then_state_rules_and_persistence_apply() -> None:
     initial = [
         _alarm("11111111", AlarmStatus.SCHEDULED),

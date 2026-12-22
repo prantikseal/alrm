@@ -278,6 +278,100 @@ def test_given_cancel_when_json_then_success_and_id_errors(
     assert json.loads(captured.out)["alarm"]["status"] == "cancelled"
 
 
+def test_given_labels_when_cli_actions_then_resolves_case_insensitive_active_alarms(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    _seed(
+        state_path,
+        [
+            _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, trigger, "Morning Review"),
+            _alarm("bbbbbbbb", AlarmStatus.SCHEDULED, trigger, "Nap"),
+            _alarm("cccccccc", AlarmStatus.RINGING, trigger, "Wake"),
+            _alarm("dddddddd", AlarmStatus.CANCELLED, trigger, "Old"),
+        ],
+    )
+
+    code = main(["--store", str(state_path), "cancel", "morning review", "--json"], clock=_clock())
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["alarm"]["status"] == "cancelled"
+
+    code = main(
+        ["--store", str(state_path), "snooze", "nap", "--minutes", "10", "--json"],
+        clock=_clock(),
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    snoozed = json.loads(captured.out)["alarm"]
+    assert snoozed["status"] == "snoozed"
+    assert snoozed["next_trigger_at"] == "2026-12-22T10:10:00+00:00"
+
+    code = main(["--store", str(state_path), "dismiss", "WAKE", "--json"], clock=_clock())
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["alarm"]["status"] == "dismissed"
+
+    code = main(["--store", str(state_path), "dismiss", "Old", "--json"], clock=_clock())
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == ""
+    assert json.loads(captured.out)["error"]["code"] == "ALARM_NOT_FOUND"
+
+
+def test_given_ambiguous_label_when_cli_action_then_error_lists_ids_and_labels(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    _seed(
+        state_path,
+        [
+            _alarm("bbbbbbbb", AlarmStatus.SCHEDULED, trigger, "Dup"),
+            _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, trigger, "Dup"),
+        ],
+    )
+
+    code = main(["--store", str(state_path), "dismiss", "dup", "--json"], clock=_clock())
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == ""
+    error = json.loads(captured.out)["error"]
+    assert error["code"] == "AMBIGUOUS_ALARM_ID"
+    assert "aaaaaaaa (Dup)" in error["message"]
+    assert "bbbbbbbb (Dup)" in error["message"]
+    assert all(
+        alarm.status is AlarmStatus.SCHEDULED for alarm in JsonAlarmStore(state_path).load_all()
+    )
+
+
+def test_given_id_prefix_and_label_when_cli_action_then_id_match_wins(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    _seed(
+        state_path,
+        [
+            _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, trigger, "Other"),
+            _alarm("bbbbbbbb", AlarmStatus.SCHEDULED, trigger, "aaaa"),
+        ],
+    )
+
+    code = main(["--store", str(state_path), "cancel", "aaaa", "--json"], clock=_clock())
+    captured = capsys.readouterr()
+    assert code == 0
+    payload = json.loads(captured.out)["alarm"]
+    assert payload["id"] == "aaaaaaaa"
+    assert payload["status"] == "cancelled"
+    by_id = {alarm.id: alarm for alarm in JsonAlarmStore(state_path).load_all()}
+    assert by_id["bbbbbbbb"].status is AlarmStatus.SCHEDULED
+
+
 def test_given_snooze_when_json_then_uses_clock_and_validates_minutes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

@@ -46,12 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_flag(list_parser)
 
+    target_help = "Alarm ID/unique prefix, or exact label (case-insensitive, active alarms)."
     cancel_parser = subparsers.add_parser("cancel", help="Cancel an alarm.")
-    cancel_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    cancel_parser.add_argument("id", metavar="TARGET", help=target_help)
     _add_json_flag(cancel_parser)
 
     snooze_parser = subparsers.add_parser("snooze", help="Snooze an alarm.")
-    snooze_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    snooze_parser.add_argument("id", metavar="TARGET", help=target_help)
     snooze_parser.add_argument(
         "--minutes",
         metavar="N",
@@ -61,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(snooze_parser)
 
     dismiss_parser = subparsers.add_parser("dismiss", help="Dismiss an alarm.")
-    dismiss_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    dismiss_parser.add_argument("id", metavar="TARGET", help=target_help)
     _add_json_flag(dismiss_parser)
 
     watch_parser = subparsers.add_parser("watch", help="Watch for due alarms in the foreground.")

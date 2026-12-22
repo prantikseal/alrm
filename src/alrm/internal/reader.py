@@ -19,15 +19,40 @@ def list_alarms(alarms: Sequence[Alarm], *, include_all: bool = False) -> list[A
     return sorted(selected, key=_sort_key)
 
 
-def resolve_alarm(alarms: Sequence[Alarm], alarm_id: str) -> Alarm:
-    if not alarm_id.strip():
-        raise InvalidAlarmError("alarm id must not be empty")
-    matches = [alarm for alarm in alarms if alarm.id.startswith(alarm_id)]
-    if not matches:
-        raise AlarmNotFoundError(f"alarm not found: {alarm_id}")
-    if len(matches) > 1:
-        raise AmbiguousAlarmIdError(f"ambiguous alarm id: {alarm_id}")
-    return matches[0]
+def _describe_matches(matches: Sequence[Alarm]) -> str:
+    ordered = sorted(matches, key=lambda alarm: alarm.id)
+    return ", ".join(
+        f"{alarm.id} ({alarm.label if alarm.label is not None else '-'})" for alarm in ordered
+    )
+
+
+def resolve_alarm(alarms: Sequence[Alarm], identifier: str) -> Alarm:
+    if not identifier.strip():
+        raise InvalidAlarmError("alarm id or label must not be empty")
+
+    id_matches = [alarm for alarm in alarms if alarm.id.startswith(identifier)]
+    if len(id_matches) == 1:
+        return id_matches[0]
+    if len(id_matches) > 1:
+        raise AmbiguousAlarmIdError(
+            f"ambiguous alarm identifier {identifier!r} matches: {_describe_matches(id_matches)}"
+        )
+
+    folded_label = identifier.casefold()
+    label_matches = [
+        alarm
+        for alarm in alarms
+        if alarm.status in ACTIVE_STATUSES
+        and alarm.label is not None
+        and alarm.label.casefold() == folded_label
+    ]
+    if len(label_matches) == 1:
+        return label_matches[0]
+    if len(label_matches) > 1:
+        raise AmbiguousAlarmIdError(
+            f"ambiguous alarm identifier {identifier!r} matches: {_describe_matches(label_matches)}"
+        )
+    raise AlarmNotFoundError(f"alarm not found: {identifier}")
 
 
 def find_due_alarms(alarms: Sequence[Alarm], now_utc: datetime) -> list[Alarm]:

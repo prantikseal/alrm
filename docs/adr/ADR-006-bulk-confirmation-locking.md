@@ -42,7 +42,6 @@ Adopt Alternative 3 with these rules:
 - The CLI counts from the preview IDs, handles confirmation entirely outside the service lock, and passes those same IDs to the service method.
 - Confirmation prompt is written to stderr (`Dismiss <n> alarm(s)? [y/N] ` / `Cancel <n> alarm(s)? [y/N] `); only `y`/`yes` (case-insensitive, surrounding whitespace trimmed) proceeds. Enter/empty, other input, EOF, and `Ctrl+C` abort without changes. `--yes` skips the prompt. With `--json` or a non-terminal stdin, a positive-count bulk action fails before prompting unless `--yes` is supplied. A count of zero skips the prompt and succeeds with 0.
 - `--yes` has no effect on single-target `cancel`/`dismiss`; single-target commands never prompt.
-- `clear` is not a bulk alias: it raises a validation error suggesting `alrm dismiss --all` or `alrm cancel --all` and changes nothing.
 - No new lock, store schema, or runtime dependency is introduced; `ADR-002`'s lock-file and atomic-replace rules remain unchanged.
 
 ## Consequences

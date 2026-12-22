@@ -113,7 +113,6 @@ Invariants:
 - IDs are unique; lookup accepts a full ID or unique ID prefix first, then an exact label (case-insensitive) among active alarms. ID matches win; ambiguous matches raise `AmbiguousAlarmIdError` with matching IDs and labels.
 - State changes are persisted before success is reported to the user.
 - Bulk actions never hold the store lock while prompting; confirmation is on stderr (unless `--yes`), zero matches skip the prompt and succeed with 0, and only alarms counted in the prompt that are still eligible are changed under one store lock. `--json`/non-terminal stdin require `--yes` for positive counts.
-- `clear` is not an alias for bulk actions; it exits with a validation error suggesting `dismiss --all` or `cancel --all` and changes nothing.
 - Labels reject newlines and control characters; human/JSON displayed times omit microseconds; remaining-time display rounds up to the next whole second.
 
 ## 7. CLI Transport and Notifications

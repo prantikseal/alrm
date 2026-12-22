@@ -17,20 +17,21 @@
 src/alrm/
 ├── __init__.py        # public package exports only
 ├── __main__.py        # `python -m alrm` entry point
-├── types.py           # Alarm DTO, AlarmStatus, ErrorCode, Clock/Sleeper/Notifier/AlarmStore protocols
+├── types.py           # Alarm DTO, AlarmStatus, ErrorCode, Clock/Sleeper/Notifier/SoundPlayer/AlarmStore protocols
 ├── errors.py          # AppError base + typed domain/storage errors
 ├── service.py         # public AlarmService; the only implementation boundary CLI imports
 ├── internal/          # private implementation; never imported by cli/ or external callers
 │   ├── store.py       # InMemoryAlarmStore + JsonAlarmStore (locking, atomic replace, schema checks)
 │   ├── reader.py      # read queries and ID resolution
 │   ├── writer.py      # state transitions and persistence coordination
-│   └── util.py        # time/relative parsing, rollover, DST helpers, ID generation, record conversions
+│   └── util.py        # duration/time parsing, rollover, DST helpers, ID generation, label validation
 └── cli/               # thin transport adapter (equivalent to Better's routes/views)
     ├── __init__.py    # main(argv) entry point
     ├── parser.py      # argparse subcommands and flags
     ├── handlers.py    # parsed args -> AlarmService calls; AppError -> exit code
-    ├── presenter.py   # human tables/banners and --json envelopes
-    └── notifier.py    # terminal bell, optional OS notify, optional --exec hook
+    ├── presenter.py   # human tables/banners, local-time formatting, --json envelopes
+    ├── notifier.py    # terminal bell, optional OS notify, optional --exec hook
+    └── sound.py       # CommandSoundPlayer: non-blocking repeating sound with bell fallback
 ```
 
 ### Allowed Dependency Direction
@@ -57,10 +58,11 @@ These boundaries are enforced in CI by `tests/test_architecture.py` using stdlib
 - **`types.py`** owns the domain DTO `Alarm`, `AlarmStatus`, `ErrorCode`, and the protocols that isolate side effects:
   - `Clock` supplies the current timezone-aware instant.
   - `Sleeper` waits for a duration and supports test doubles.
-  - `Notifier` delivers a fired-alarm notification.
+  - `Notifier` delivers a one-shot fired-alarm notification.
+  - `SoundPlayer` owns the repeating watch sound lifecycle (`update`, `play_once`, `close`). See `ADR-005`.
   - `AlarmStore` reads and writes persisted alarm records.
 - **`errors.py`** defines `AppError` with an internal `code`, a process `exit_code`, and a user-facing `message`, plus domain subclasses such as `InvalidTimeError`, `InvalidTimezoneError`, `InvalidAlarmError`, `AlarmNotFoundError`, `AmbiguousAlarmIdError`, `InvalidAlarmStateError`, and `StorageError`.
-- **`service.py`** exposes `AlarmService` operations corresponding to the CLI surface: set, list, get, cancel, snooze, dismiss, due polling, and watch. The CLI never manipulates the store or alarm records directly.
+- **`service.py`** exposes `AlarmService` operations corresponding to the CLI surface: set, list, get, cancel, snooze, dismiss, due polling, and watch. The CLI never manipulates the store or alarm records directly. `AlarmService` also provides `time_remaining(alarm)` using its injected `Clock` for user feedback.
 
 Concrete field names, method signatures, error codes, and exit-code values are fixed by `SPEC-001` and `SPEC-002` before implementation; this document defines their responsibilities only.
 
@@ -79,7 +81,7 @@ Concrete field names, method signatures, error codes, and exit-code values are f
 - Every stored or computed instant is timezone-aware. Naive `datetime` values are rejected at module boundaries.
 - Alarm timezones use `zoneinfo.ZoneInfo` and validate IANA names. Omitting `--tz` resolves the system local timezone at set time and records the chosen zone with the alarm.
 - Absolute times (`HH:MM`, `HH:MM:SS`) are resolved in the alarm's timezone; if the time is not in the future today, the next calendar day is scheduled (rollover).
-- Relative durations are computed from the injected `Clock` instant.
+- Relative durations are computed from the injected `Clock` instant. Duration inputs accept bare or leading-`+` forms (`2m`, `1h30m`, `+2m`, `+1h30m`) through one shared duration parser; clock times are unchanged. Oversized durations and snooze minutes raise domain errors instead of overflowing.
 - DST transitions are explicit, tested behavior: fall-back resolves to the first occurrence (`fold=0`), and spring-forward gap handling is defined and tested in `SPEC-002`.
 - Due-ness for `watch` is `now >= next_trigger_at`, so overdue alarms fire after delays or sleep rather than being skipped.
 - All time reads go through `Clock`; all waits go through `Sleeper`. See `ADR-003`.
@@ -95,6 +97,7 @@ States: `SCHEDULED`, `RINGING`, `SNOOZED`, `DISMISSED`, `CANCELLED`.
 | `SNOOZED` | clock reaches trigger | `RINGING` | Same due rule as `SCHEDULED`. |
 | `RINGING` | user `snooze` | `SNOOZED` | New trigger is now + minutes. |
 | `SCHEDULED` | user `snooze` | `SNOOZED` | New trigger is now + minutes. |
+| `SNOOZED` | user `snooze` | `SNOOZED` | Re-snooze: new trigger is now + minutes. |
 | `RINGING` | user `dismiss` | `DISMISSED` | Terminal. |
 | `SNOOZED` | user `dismiss` | `DISMISSED` | Terminal. |
 | `SCHEDULED`, `RINGING`, `SNOOZED` | user `cancel` | `CANCELLED` | Terminal. |
@@ -104,15 +107,18 @@ Invariants:
 
 - Terminal states (`DISMISSED`, `CANCELLED`) are never automatically reactivated.
 - A ringing alarm is fired once per ringing episode; repeated watch ticks do not emit duplicate alerts until state changes.
-- IDs are unique; commands accept a full ID or a unique prefix and fail with `AmbiguousAlarmIdError` when a prefix matches more than one alarm.
+- IDs are unique; lookup accepts a full ID or unique ID prefix first, then an exact label (case-insensitive) among active alarms. ID matches win; ambiguous matches raise `AmbiguousAlarmIdError` with matching IDs and labels.
 - State changes are persisted before success is reported to the user.
+- Labels reject newlines and control characters; human/JSON displayed times omit microseconds.
 
 ## 7. CLI Transport and Notifications
 
 - `cli/` parses arguments, calls `AlarmService`, formats output, and maps `AppError` to a non-zero exit code. It contains no scheduling or persistence logic.
 - Human output is readable text/tables; `--json` produces stable machine-readable envelopes. JSON errors use `{"error": {"code": "...", "message": "..."}}` with a non-zero exit code.
-- `watch` runs in the foreground, handles `SIGINT`/`SIGTERM` cleanly, and supports `--once` for one evaluation.
+- `watch` runs in the foreground, handles `SIGINT`/`SIGTERM` cleanly, and supports `--once` for one evaluation. Human `watch` prints the active alarm count and next trigger at start; `--json` stdout stays pure JSONL.
 - Alerting baseline is the terminal bell. `--notify` uses fixed platform commands, and `--exec CMD` runs a user hook; both use argv-based subprocess calls with `shell=False`. Notification failures are reported but non-fatal to the watch loop. See `ADR-004`.
+- While any alarm is `RINGING`, `watch` drives one injectable `SoundPlayer` loop (`--sound PATH` overrides the platform sound file; missing/unusable playback falls back to a repeating terminal bell). Playback never blocks polling, overlaps itself, or outlives `watch`; several ringing alarms share one player. See `ADR-005`.
+- CLI output: human `set` adds a second line with time remaining and a reminder that `watch` must be running; displayed times have second precision (no microseconds); command typos get a `difflib` suggestion only (never auto-run); `--json` stdout remains pure JSON.
 
 ## 8. Observability (CLI-Scoped)
 
@@ -141,6 +147,7 @@ Accepted ADRs are binding. If a task conflicts with an ADR, stop and propose a s
 | [ADR-002](adr/ADR-002-json-file-store.md) | Protocol-backed JSON file store with `flock` + atomic `os.replace` | Proposed (accept on PR 1 merge) |
 | [ADR-003](adr/ADR-003-injected-time-and-sleeper.md) | Injected `Clock`, `Sleeper`, and `Notifier` protocols | Proposed (accept on PR 1 merge) |
 | [ADR-004](adr/ADR-004-safe-subprocess-hooks.md) | Argv-based `shell=False` subprocesses for `--notify` and `--exec` | Proposed (accept on PR 1 merge) |
+| [ADR-005](adr/ADR-005-repeating-sound-player.md) | Repeating alarm sound behind an injectable `SoundPlayer` protocol | Accepted (owner-approved for usability fix PR) |
 
 ## 11. Deliberate Non-Goals
 

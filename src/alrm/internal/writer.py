@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -9,9 +9,7 @@ from alrm.internal import reader
 from alrm.internal.util import parse_duration
 from alrm.types import Alarm, AlarmStatus
 
-_CANCELLABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING, AlarmStatus.SNOOZED})
 _SNOOZABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING, AlarmStatus.SNOOZED})
-_DISMISSABLE_STATUSES = frozenset({AlarmStatus.RINGING, AlarmStatus.SNOOZED})
 
 
 def _replace_alarm(alarms: Sequence[Alarm], updated: Alarm) -> list[Alarm]:
@@ -20,7 +18,7 @@ def _replace_alarm(alarms: Sequence[Alarm], updated: Alarm) -> list[Alarm]:
 
 def cancel_alarm(alarms: Sequence[Alarm], alarm_id: str) -> tuple[list[Alarm], Alarm]:
     alarm = reader.resolve_alarm(alarms, alarm_id)
-    if alarm.status not in _CANCELLABLE_STATUSES:
+    if alarm.status not in reader.CANCELLABLE_STATUSES:
         raise InvalidAlarmStateError(
             f"cannot cancel alarm {alarm.id} in status {alarm.status.value}"
         )
@@ -55,12 +53,54 @@ def snooze_alarm(
 
 def dismiss_alarm(alarms: Sequence[Alarm], alarm_id: str) -> tuple[list[Alarm], Alarm]:
     alarm = reader.resolve_alarm(alarms, alarm_id)
-    if alarm.status not in _DISMISSABLE_STATUSES:
+    if alarm.status not in reader.DISMISSABLE_STATUSES:
         raise InvalidAlarmStateError(
             f"cannot dismiss alarm {alarm.id} in status {alarm.status.value}"
         )
     updated = replace(alarm, status=AlarmStatus.DISMISSED)
     return _replace_alarm(alarms, updated), updated
+
+
+def _bulk_transition(
+    alarms: Sequence[Alarm],
+    alarm_ids: Collection[str],
+    eligible_statuses: frozenset[AlarmStatus],
+    target_status: AlarmStatus,
+) -> tuple[list[Alarm], int]:
+    target_ids = set(alarm_ids)
+    updated_alarms: list[Alarm] = []
+    changed = 0
+    for alarm in alarms:
+        if alarm.id in target_ids and alarm.status in eligible_statuses:
+            updated_alarms.append(replace(alarm, status=target_status))
+            changed += 1
+        else:
+            updated_alarms.append(alarm)
+    return updated_alarms, changed
+
+
+def cancel_alarms(
+    alarms: Sequence[Alarm],
+    alarm_ids: Collection[str],
+) -> tuple[list[Alarm], int]:
+    return _bulk_transition(
+        alarms,
+        alarm_ids,
+        reader.CANCELLABLE_STATUSES,
+        AlarmStatus.CANCELLED,
+    )
+
+
+def dismiss_alarms(
+    alarms: Sequence[Alarm],
+    alarm_ids: Collection[str],
+) -> tuple[list[Alarm], int]:
+    return _bulk_transition(
+        alarms,
+        alarm_ids,
+        reader.DISMISSABLE_STATUSES,
+        AlarmStatus.DISMISSED,
+    )
 
 
 def mark_due_alarms_ringing(

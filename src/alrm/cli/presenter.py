@@ -57,6 +57,16 @@ def format_set_feedback(remaining: timedelta) -> str:
     return f"Rings in {format_duration(remaining)}. alrm watch must be running to hear it."
 
 
+def format_bulk_result(action: str, count: int) -> str:
+    verb = "Dismissed" if action == "dismiss" else "Cancelled"
+    noun = "alarm" if count == 1 else "alarms"
+    return f"{verb} {count} {noun}."
+
+
+def bulk_result_json(action: str, count: int) -> str:
+    return json.dumps({"action": action, "count": count}, ensure_ascii=False)
+
+
 def format_watch_header(alarms: Sequence[Alarm]) -> str:
     if not alarms:
         return "Watching 0 alarms. Next trigger: none."

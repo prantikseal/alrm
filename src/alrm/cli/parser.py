@@ -70,9 +70,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_flag(list_parser)
 
-    target_help = "Alarm ID/unique prefix, or exact label (case-insensitive, active alarms)."
-    cancel_parser = subparsers.add_parser("cancel", help="Cancel an alarm.")
-    cancel_parser.add_argument("id", metavar="TARGET", help=target_help)
+    target_help = (
+        "Alarm ID/unique prefix, or exact label (case-insensitive, active alarms). "
+        "Omit when using --all."
+    )
+    bulk_help = "Skip the bulk confirmation prompt."
+    cancel_parser = subparsers.add_parser("cancel", help="Cancel an alarm or all active alarms.")
+    cancel_parser.add_argument("id", metavar="TARGET", nargs="?", default=None, help=target_help)
+    cancel_parser.add_argument(
+        "--all",
+        dest="all_alarms",
+        action="store_true",
+        help="Cancel all scheduled, snoozed, and ringing alarms.",
+    )
+    cancel_parser.add_argument(
+        "--yes",
+        dest="assume_yes",
+        action="store_true",
+        help=bulk_help,
+    )
     _add_json_flag(cancel_parser)
 
     snooze_parser = subparsers.add_parser("snooze", help="Snooze an alarm.")
@@ -85,8 +101,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_flag(snooze_parser)
 
-    dismiss_parser = subparsers.add_parser("dismiss", help="Dismiss an alarm.")
-    dismiss_parser.add_argument("id", metavar="TARGET", help=target_help)
+    dismiss_parser = subparsers.add_parser(
+        "dismiss", help="Dismiss an alarm or ringing/snoozed alarms."
+    )
+    dismiss_parser.add_argument("id", metavar="TARGET", nargs="?", default=None, help=target_help)
+    dismiss_parser.add_argument(
+        "--all",
+        dest="all_alarms",
+        action="store_true",
+        help="Dismiss all ringing and snoozed alarms.",
+    )
+    dismiss_parser.add_argument(
+        "--yes",
+        dest="assume_yes",
+        action="store_true",
+        help=bulk_help,
+    )
     _add_json_flag(dismiss_parser)
 
     watch_parser = subparsers.add_parser("watch", help="Watch for due alarms in the foreground.")

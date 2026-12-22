@@ -475,6 +475,29 @@ def test_given_env_store_and_store_flag_when_setting_then_precedence_applies(
     assert explicit_alarms[0]["next_trigger_at"] == "2026-12-22T12:00:00+00:00"
 
 
+def test_given_misspelled_command_when_running_main_then_suggests_without_running(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--store", str(state_path), "dismis"], clock=_clock())
+
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 2
+    assert "usage:" in captured.err
+    assert "Did you mean 'dismiss'?" in captured.err
+    assert captured.out == ""
+    assert not state_path.exists()
+
+    with pytest.raises(SystemExit) as unknown_exit:
+        main(["--store", str(state_path), "zzzzzz"], clock=_clock())
+    unknown = capsys.readouterr()
+    assert unknown_exit.value.code == 2
+    assert "Did you mean" not in unknown.err
+
+
 def test_given_missing_command_when_running_main_then_argparse_exits_2(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

@@ -1,7 +1,31 @@
 from __future__ import annotations
 
 import argparse
+import difflib
+import re
+import sys
 from pathlib import Path
+from typing import NoReturn
+
+_COMMANDS = ("set", "list", "cancel", "snooze", "dismiss", "watch")
+_INVALID_CHOICE_PATTERN = re.compile(r"invalid choice: '([^']+)'")
+
+
+def _suggest_command(message: str) -> str | None:
+    match = _INVALID_CHOICE_PATTERN.search(message)
+    if match is None:
+        return None
+    matches = difflib.get_close_matches(match.group(1), _COMMANDS, n=1, cutoff=0.6)
+    return matches[0] if matches else None
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        suggestion = _suggest_command(message)
+        if suggestion is None:
+            super().error(message)
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\nDid you mean '{suggestion}'?\n")
 
 
 def _add_json_flag(parser: argparse.ArgumentParser) -> None:
@@ -14,7 +38,7 @@ def _add_json_flag(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="alrm",
         description="A dependency-free terminal alarm clock.",
     )

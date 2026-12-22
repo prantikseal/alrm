@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import math
+import signal
+import threading
+from types import FrameType
 
 from alrm.cli import presenter
-from alrm.errors import InvalidAlarmError
+from alrm.errors import InvalidAlarmError, InvalidTimeError
 from alrm.service import AlarmService
 
 
@@ -15,6 +19,42 @@ def _parse_minutes(raw: str) -> int:
     if minutes <= 0:
         raise InvalidAlarmError("snooze minutes must be a positive integer")
     return minutes
+
+
+def _parse_interval(raw: str) -> float:
+    try:
+        interval = float(raw)
+    except ValueError as error:
+        raise InvalidTimeError("interval must be a positive number") from error
+    if not math.isfinite(interval) or interval <= 0:
+        raise InvalidTimeError("interval must be a positive number")
+    return interval
+
+
+def run_watch(args: argparse.Namespace, service: AlarmService) -> int:
+    interval = _parse_interval(str(args.interval))
+    stop_event = threading.Event()
+
+    def handle_sigterm(_signum: int, _frame: FrameType | None) -> None:
+        stop_event.set()
+
+    previous_handler = signal.signal(signal.SIGTERM, handle_sigterm)
+    json_output = bool(args.json_output)
+    try:
+        for alarm in service.watch(
+            interval=interval,
+            once=bool(args.once),
+            stop_event=stop_event,
+        ):
+            if json_output:
+                print(presenter.watch_event_json(alarm), flush=True)
+            else:
+                print(presenter.format_alarm_line(alarm), flush=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+    return 0
 
 
 def execute(args: argparse.Namespace, service: AlarmService) -> str:

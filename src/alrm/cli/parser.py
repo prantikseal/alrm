@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+
+def _add_json_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit a single JSON document.",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="alrm",
+        description="A dependency-free terminal alarm clock.",
+    )
+    parser.add_argument(
+        "--store",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Path to the JSON state file.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    set_parser = subparsers.add_parser("set", help="Schedule an alarm.")
+    set_parser.add_argument(
+        "time",
+        metavar="TIME",
+        help="HH:MM, HH:MM:SS, or a relative duration such as +15m or +1h30m.",
+    )
+    set_parser.add_argument("--label", metavar="TEXT", default=None)
+    set_parser.add_argument("--tz", dest="timezone_name", metavar="IANA", default=None)
+    _add_json_flag(set_parser)
+
+    list_parser = subparsers.add_parser("list", help="List alarms.")
+    list_parser.add_argument(
+        "--all",
+        dest="include_all",
+        action="store_true",
+        help="Include cancelled and dismissed alarms.",
+    )
+    _add_json_flag(list_parser)
+
+    cancel_parser = subparsers.add_parser("cancel", help="Cancel an alarm.")
+    cancel_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    _add_json_flag(cancel_parser)
+
+    snooze_parser = subparsers.add_parser("snooze", help="Snooze an alarm.")
+    snooze_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    snooze_parser.add_argument(
+        "--minutes",
+        metavar="N",
+        default="5",
+        help="Minutes from now (default: 5).",
+    )
+    _add_json_flag(snooze_parser)
+
+    dismiss_parser = subparsers.add_parser("dismiss", help="Dismiss an alarm.")
+    dismiss_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    _add_json_flag(dismiss_parser)
+
+    return parser

@@ -109,14 +109,18 @@ class Alarm:
     status: AlarmStatus
     next_trigger_at: datetime
 
+
 class Clock(Protocol):
     def now(self) -> datetime: ...
+
 
 class Sleeper(Protocol):
     def sleep(self, seconds: float) -> None: ...
 
+
 class Notifier(Protocol):
     def notify(self, alarm: Alarm) -> None: ...
+
 
 class AlarmStore(Protocol):
     def lock(self) -> AbstractContextManager[None]: ...
@@ -135,11 +139,14 @@ class AppError(Exception):
     code: ClassVar[ErrorCode]
     exit_code: ClassVar[int]
     message: str
+
     def __init__(self, message: str) -> None: ...
+
 
 # src/alrm/internal/store.py
 class InMemoryAlarmStore:
     def __init__(self, initial: Sequence[Alarm] | None = None) -> None: ...
+
 
 class JsonAlarmStore:
     def __init__(self, path: Path | None = None) -> None: ...

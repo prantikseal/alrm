@@ -1,5 +1,43 @@
-"""Public contract for the alrm command-line alarm clock."""
+from alrm.errors import (
+    AlarmNotFoundError,
+    AmbiguousAlarmIdError,
+    AppError,
+    InvalidAlarmError,
+    InvalidAlarmStateError,
+    InvalidTimeError,
+    InvalidTimezoneError,
+    StorageError,
+)
+from alrm.service import AlarmService, create_alarm_service
+from alrm.types import (
+    Alarm,
+    AlarmStatus,
+    AlarmStore,
+    Clock,
+    ErrorCode,
+    Notifier,
+    Sleeper,
+)
 
 __version__ = "0.1.0"
 
-__all__ = ["__version__"]
+__all__ = [
+    "Alarm",
+    "AlarmNotFoundError",
+    "AlarmService",
+    "AlarmStatus",
+    "AlarmStore",
+    "AmbiguousAlarmIdError",
+    "AppError",
+    "Clock",
+    "ErrorCode",
+    "InvalidAlarmError",
+    "InvalidAlarmStateError",
+    "InvalidTimeError",
+    "InvalidTimezoneError",
+    "Notifier",
+    "Sleeper",
+    "StorageError",
+    "__version__",
+    "create_alarm_service",
+]

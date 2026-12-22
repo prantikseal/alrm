@@ -44,7 +44,7 @@ cli  ────────▶ service ────────▶ types, erro
  └── imports alrm.service, alrm.types, alrm.errors only (never internal)
 ```
 
-- `types.py` and `errors.py` import only the standard library and nothing else from `alrm`.
+- `types.py` imports only the standard library and nothing else from `alrm`. `errors.py` imports only the standard library and `alrm.types` (for `ErrorCode`); it must not import `internal`, `service`, or `cli`.
 - `internal/` may import `types`, `errors`, and sibling internal modules; it never imports `service` or `cli`.
 - `service.py` orchestrates `internal` and exposes the public contract. It does not import `cli`.
 - `cli/` imports `alrm.service`, `alrm.types`, and `alrm.errors` (plus its own submodules). It must not import `alrm.internal`.

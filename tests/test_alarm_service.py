@@ -516,6 +516,16 @@ def test_given_naive_clock_when_calling_service_then_invalid_time_error_is_raise
         service.poll_due_alarms()
 
 
+def test_given_alarm_when_asking_time_remaining_then_uses_injected_clock_and_clamps() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    service, _store, _clock = _service(now=now)
+    future = _alarm("aaaaaaaa", trigger=datetime(2026, 12, 22, 11, 30, tzinfo=UTC))
+    past = _alarm("bbbbbbbb", trigger=datetime(2026, 12, 22, 9, 0, tzinfo=UTC))
+
+    assert service.time_remaining(future) == timedelta(hours=1, minutes=30)
+    assert service.time_remaining(past) == timedelta(0)
+
+
 def test_given_explicit_store_path_when_creating_service_then_json_state_persists(
     tmp_path: Path,
 ) -> None:

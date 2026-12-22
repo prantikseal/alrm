@@ -46,6 +46,8 @@ def run_watch(args: argparse.Namespace, service: AlarmService) -> int:
         stop_event=stop_event,
     )
     try:
+        if not json_output:
+            print(presenter.format_watch_header(service.list_alarms()), flush=True)
         for alarm in watch_events:
             if json_output:
                 print(presenter.watch_event_json(alarm), flush=True)
@@ -69,7 +71,10 @@ def execute(args: argparse.Namespace, service: AlarmService) -> str:
             label=args.label,
             timezone_name=args.timezone_name,
         )
-        return presenter.alarm_json(alarm) if json_output else presenter.format_alarm_line(alarm)
+        if json_output:
+            return presenter.alarm_json(alarm)
+        feedback = presenter.format_set_feedback(service.time_remaining(alarm))
+        return f"{presenter.format_alarm_line(alarm)}\n{feedback}"
 
     if command == "list":
         alarms = service.list_alarms(include_all=bool(args.include_all))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import UTC
+from datetime import UTC, timedelta
 from zoneinfo import ZoneInfo
 
 from alrm.errors import AppError
@@ -28,6 +28,37 @@ def _local_iso(alarm: Alarm) -> str:
 def format_alarm_line(alarm: Alarm) -> str:
     label = alarm.label if alarm.label is not None else "-"
     return f"{alarm.status.value} {alarm.id} {_local_iso(alarm)} {alarm.timezone} {label}"
+
+
+def format_duration(delta: timedelta) -> str:
+    total_seconds = int(delta.total_seconds())
+    if total_seconds <= 0:
+        return "0s"
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if seconds:
+        parts.append(f"{seconds}s")
+    return " ".join(parts)
+
+
+def format_set_feedback(remaining: timedelta) -> str:
+    return f"Rings in {format_duration(remaining)}. Keep 'alrm watch' running to hear it."
+
+
+def format_watch_header(alarms: Sequence[Alarm]) -> str:
+    if not alarms:
+        return "Watching 0 alarms. Next trigger: none."
+    noun = "alarm" if len(alarms) == 1 else "alarms"
+    first = alarms[0]
+    return f"Watching {len(alarms)} {noun}. Next trigger: {_local_iso(first)} ({first.id})."
 
 
 def format_alarm_list(alarms: Sequence[Alarm]) -> str:

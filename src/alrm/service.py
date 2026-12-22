@@ -109,6 +109,10 @@ class AlarmService:
                 self._store.save_all(alarms)
         return newly_ringing
 
+    def time_remaining(self, alarm: Alarm) -> timedelta:
+        remaining = alarm.next_trigger_at - self._now_utc()
+        return remaining if remaining > timedelta(0) else timedelta(0)
+
     def watch(
         self,
         *,

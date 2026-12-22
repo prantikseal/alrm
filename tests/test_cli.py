@@ -105,10 +105,13 @@ def test_given_set_when_human_then_prints_single_line(
     captured = capsys.readouterr()
     assert code == 0
     assert captured.err == ""
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 2
     assert re.fullmatch(
         r"scheduled [0-9a-f]{8} 2026-12-23T12:30:00\+05:30 Asia/Kolkata Deep work",
-        captured.out.strip(),
+        lines[0],
     )
+    assert lines[1] == "Rings in 21h. Keep 'alrm watch' running to hear it."
 
 
 def test_given_invalid_set_inputs_when_json_then_typed_error_envelopes(

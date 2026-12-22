@@ -895,9 +895,33 @@ def test_given_due_alarm_when_cli_watch_once_human_then_prints_line_and_bell(
 
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out == "ringing aaaaaaaa 2026-12-22T09:00:00+00:00 UTC Morning\n"
+    assert captured.out == (
+        "Watching 1 alarm. Next trigger: 2026-12-22T09:00:00+00:00 (aaaaaaaa).\n"
+        "ringing aaaaaaaa 2026-12-22T09:00:00+00:00 UTC Morning\n"
+    )
     assert "\a" in captured.err
     assert sound.play_once_calls == 1
+    assert sound.close_calls == 1
+
+
+def test_given_no_alarms_when_cli_watch_once_human_then_prints_empty_summary(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "missing" / "alarms.json"
+    sound = FakeSound()
+
+    code = main(
+        ["--store", str(state_path), "watch", "--once"],
+        clock=MutableClock(datetime(2026, 12, 22, 10, 0, tzinfo=UTC)),
+        sound=sound,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out == "Watching 0 alarms. Next trigger: none.\n"
+    assert captured.err == ""
+    assert sound.play_once_calls == 0
     assert sound.close_calls == 1
 
 

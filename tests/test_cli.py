@@ -130,6 +130,10 @@ def test_given_invalid_set_inputs_when_json_then_typed_error_envelopes(
         error = json.loads(captured.out)["error"]
         assert error["code"] == expected_code
         assert error["message"]
+        if expected_code == "INVALID_TIME":
+            assert "07:00" in error["message"]
+            assert "2m" in error["message"]
+            assert "1h30m" in error["message"]
     assert not state_path.exists()
 
 

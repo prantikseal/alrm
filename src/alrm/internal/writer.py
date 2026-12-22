@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from alrm.errors import InvalidAlarmError, InvalidAlarmStateError
 from alrm.internal import reader
+from alrm.internal.util import parse_duration
 from alrm.types import Alarm, AlarmStatus
 
 _CANCELLABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING, AlarmStatus.SNOOZED})
@@ -35,12 +36,13 @@ def snooze_alarm(
 ) -> tuple[list[Alarm], Alarm]:
     if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes <= 0:
         raise InvalidAlarmError("snooze minutes must be a positive integer")
+    duration = parse_duration(f"{minutes}m")
     alarm = reader.resolve_alarm(alarms, alarm_id)
     if alarm.status not in _SNOOZABLE_STATUSES:
         raise InvalidAlarmStateError(
             f"cannot snooze alarm {alarm.id} in status {alarm.status.value}"
         )
-    next_trigger = now_utc.astimezone(UTC) + timedelta(minutes=minutes)
+    next_trigger = now_utc.astimezone(UTC) + duration
     updated = replace(alarm, status=AlarmStatus.SNOOZED, next_trigger_at=next_trigger)
     return _replace_alarm(alarms, updated), updated
 

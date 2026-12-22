@@ -23,7 +23,7 @@ from alrm.internal.store import InMemoryAlarmStore
 from alrm.internal.util import (
     local_timezone_name,
     parse_absolute_time,
-    parse_relative_duration,
+    parse_duration,
     resolve_timezone_name,
 )
 from alrm.types import AlarmStore
@@ -105,15 +105,49 @@ def test_given_absolute_time_when_parsing_then_valid_forms_parse_and_invalid_rai
             parse_absolute_time(invalid)
 
 
-def test_given_relative_duration_when_parsing_then_valid_forms_parse_and_invalid_raise() -> None:
-    assert parse_relative_duration("+15m") == timedelta(minutes=15)
-    assert parse_relative_duration("+1h30m") == timedelta(hours=1, minutes=30)
-    assert parse_relative_duration("+45s") == timedelta(seconds=45)
-    assert parse_relative_duration("+1h5s") == timedelta(hours=1, seconds=5)
+def test_given_duration_when_parsing_then_bare_and_plus_forms_parse_and_invalid_raise() -> None:
+    assert parse_duration("+15m") == timedelta(minutes=15)
+    assert parse_duration("+1h30m") == timedelta(hours=1, minutes=30)
+    assert parse_duration("+45s") == timedelta(seconds=45)
+    assert parse_duration("+1h5s") == timedelta(hours=1, seconds=5)
+    assert parse_duration("2m") == timedelta(minutes=2)
+    assert parse_duration("1h30m") == timedelta(hours=1, minutes=30)
 
-    for invalid in ["+", "+0m", "+0h0s", "+1d", "+30m1h", "15m", "-1m", "+-1m", ""]:
+    for invalid in ["", "+", "0m", "+0m", "+0h0s", "1d", "+1d", "30m1h", "+30m1h", "-1m", "+-1m"]:
         with pytest.raises(InvalidTimeError):
-            parse_relative_duration(invalid)
+            parse_duration(invalid)
+
+
+def test_given_bare_and_plus_durations_when_setting_then_triggers_are_equivalent() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    bare_service, _store, _clock = _service(now=now)
+    plus_service, _store, _clock = _service(now=now)
+
+    bare_minutes = bare_service.set_alarm("2m", timezone_name="UTC")
+    plus_minutes = plus_service.set_alarm("+2m", timezone_name="UTC")
+    bare_hours = bare_service.set_alarm("1h30m", timezone_name="UTC")
+    plus_hours = plus_service.set_alarm("+1h30m", timezone_name="UTC")
+
+    assert bare_minutes.next_trigger_at == plus_minutes.next_trigger_at
+    assert bare_minutes.next_trigger_at == datetime(2026, 12, 22, 10, 2, tzinfo=UTC)
+    assert bare_hours.next_trigger_at == plus_hours.next_trigger_at
+    assert bare_hours.next_trigger_at == datetime(2026, 12, 22, 11, 30, tzinfo=UTC)
+
+
+def test_given_invalid_set_time_when_setting_then_message_shows_clock_and_duration_examples() -> (
+    None
+):
+    service, _store, _clock = _service()
+
+    for invalid in ["banana", "7:5", "25:00", "0m"]:
+        with pytest.raises(InvalidTimeError) as error_info:
+            service.set_alarm(invalid, timezone_name="UTC")
+        message = error_info.value.message
+        assert "07:00" in message
+        assert "2m" in message
+        assert "1h30m" in message
+        assert "+2m" in message
+        assert "+1h30m" in message
 
 
 def test_given_timezone_inputs_when_resolving_then_env_explicit_and_invalid_are_handled(

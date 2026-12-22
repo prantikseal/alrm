@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from alrm.errors import InvalidAlarmError, InvalidTimeError
@@ -14,8 +14,7 @@ from alrm.internal.util import (
     SystemSleeper,
     generate_alarm_id,
     next_absolute_trigger,
-    parse_absolute_time,
-    parse_relative_duration,
+    parse_set_time,
     resolve_timezone_name,
 )
 from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock, Notifier, Sleeper, SoundPlayer
@@ -54,11 +53,11 @@ class AlarmService:
             raise InvalidAlarmError("alarm label must not be blank")
         resolved_timezone = resolve_timezone_name(timezone_name)
         now_utc = self._now_utc()
-        if time_text.startswith("+"):
-            trigger = now_utc + parse_relative_duration(time_text)
+        scheduled = parse_set_time(time_text)
+        if isinstance(scheduled, timedelta):
+            trigger = now_utc + scheduled
         else:
-            wall_time = parse_absolute_time(time_text)
-            trigger = next_absolute_trigger(wall_time, resolved_timezone, now_utc)
+            trigger = next_absolute_trigger(scheduled, resolved_timezone, now_utc)
 
         with self._store.lock():
             alarms = self._store.load_all()

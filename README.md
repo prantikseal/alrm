@@ -8,7 +8,7 @@ A dependency-free Python CLI alarm clock for terminal-first workflows. Schedule 
 
 - **Zero third-party runtime dependencies** — Python 3.11+ standard library only.
 - **Time that behaves sensibly** — `HH:MM` / `HH:MM:SS` or durations like `2m`, `1h30m`, `+2m`, `+1h30m`; next-day rollover; IANA time zones; documented DST handling; overflow-safe domain errors.
-- **Human-friendly management** — cancel/snooze/dismiss by ID prefix or exact active label (case-insensitive), re-snooze snoozed alarms, typo suggestions (`dismis` → `dismiss`), time-remaining feedback, and control-character-safe labels.
+- **Human-friendly management** — cancel/snooze/dismiss by ID prefix or exact active label (case-insensitive), confirmed bulk `dismiss --all` / `cancel --all` with `--yes` for scripts, re-snooze snoozed alarms, typo suggestions (`dismis` → `dismiss`), rounded-up time-remaining feedback, and control-character-safe labels.
 - **Cross-terminal state without a database** — versioned JSON file with advisory locking and atomic replacement.
 - **Scriptable** — `--json` success/error envelopes with pure JSON stdout, stable error codes, second-precision displayed times, JSON Lines events for `watch`.
 - **Foreground watch** — configurable poll interval, startup summary (count + next trigger), overdue recovery, live reload from other terminals, repeating alarm sound with `--sound`, clean `Ctrl+C`/SIGTERM exit and sound cleanup.
@@ -65,10 +65,16 @@ alrm snooze "Deep work" --minutes 15
 # Dismiss a ringing or snoozed alarm by prefix or exact label
 alrm dismiss 3f9a1c2b
 alrm dismiss "Deep work"
+
+# Bulk actions (repeatable; interactive prompt on stderr unless --yes)
+alrm dismiss --all
+alrm cancel --all --yes --json
 ```
 
 Human `set` prints the alarm line plus a reminder such as:
-`Rings in 1h 30m. alrm watch must be running to hear it.`
+`Rings in 1h 30m. alrm watch must be running to hear it.` (remaining time is rounded up to the next whole second, so `set 1s` shows `1s`, never `0s`).
+
+`alrm clear` is intentionally not supported: it exits with an error suggesting `alrm dismiss --all` or `alrm cancel --all` and changes nothing.
 
 Watch for due alarms in one terminal while managing them from another:
 
@@ -88,12 +94,23 @@ Global option: `--store PATH` (before the subcommand) overrides the state file l
 |---|---|---|
 | `alrm set TIME` | `--label TEXT`, `--tz IANA`, `--json` | Schedule an alarm. `TIME` is a clock time (`H:MM`, `HH:MM`, `H:MM:SS`, `HH:MM:SS`) or a duration (`2m`, `1h30m`, `+15m`, `+45s`). Human mode adds time-remaining + `watch` reminder; JSON mode outputs only `{"alarm": ...}`. |
 | `alrm list` | `--all`, `--json` | List active alarms (`scheduled`, `snoozed`, `ringing`) sorted by next trigger; `--all` includes `cancelled` and `dismissed`. |
-| `alrm cancel TARGET` | `--json` | Cancel an active alarm (`scheduled`, `ringing`, `snoozed`). |
+| `alrm cancel [TARGET]` | `--all`, `--yes`, `--json` | Cancel one active alarm (`scheduled`, `ringing`, `snoozed`) or, with `--all`, all of them; exactly one of `TARGET` or `--all` is required. |
 | `alrm snooze TARGET` | `--minutes N`, `--json` | Snooze a `scheduled`, `ringing`, or `snoozed` alarm from now (default `5` minutes, positive integer; re-snooze allowed). |
-| `alrm dismiss TARGET` | `--json` | Dismiss a `ringing` or `snoozed` alarm. |
+| `alrm dismiss [TARGET]` | `--all`, `--yes`, `--json` | Dismiss one `ringing` or `snoozed` alarm or, with `--all`, all ringing/snoozed alarms; exactly one of `TARGET` or `--all` is required. |
 | `alrm watch` | `--interval S`, `--notify`, `--sound PATH`, `--exec CMD`, `--once`, `--json` | Foreground poll loop (`--interval` default `1.0`s). |
+| `alrm clear` | `--json` | Not supported; exits 2 with a message suggesting `dismiss --all` or `cancel --all`; changes nothing. |
 
 `TARGET` accepts a full 8-character alarm ID, a unique ID prefix, or an exact label (case-insensitive, active alarms only). ID matches win over labels. Unknown targets raise `ALARM_NOT_FOUND`; ambiguous matches raise `AMBIGUOUS_ALARM_ID` with every matching `id (label)` listed. Typo'd commands such as `alrm dismis` print a `difflib` suggestion (`Did you mean 'dismiss'?`) and exit 2 without running anything.
+
+### Bulk Actions and Confirmation
+
+- `dismiss --all` dismisses all `ringing` and `snoozed` alarms; `cancel --all` cancels all `scheduled`, `snoozed`, and `ringing` alarms. Terminal alarms are untouched.
+- Exactly one of `TARGET` or `--all` is required; passing neither or both is an `INVALID_ALARM` error (exit 2, JSON envelope under `--json`) with no state change. Single-target commands never prompt and need neither a TTY nor `--yes`.
+- With eligible alarms, the prompt is written to stderr, for example `Dismiss 5 alarms? [y/N] ` or `Cancel 2 alarms? [y/N] `. Only `y` or `yes` (any case, surrounding whitespace ignored) proceeds. Enter/empty, other text, EOF, and `Ctrl+C` abort with no changes, no stdout, `Aborted.` on stderr, exit 0.
+- `--yes` skips the question and works with `--json` and non-terminal stdin. Without `--yes`, a positive-count bulk action with `--json` or non-terminal stdin fails before prompting (`INVALID_ALARM`, exit 2) and changes nothing.
+- Zero eligible alarms skip the prompt and succeed with count 0 (even without `--yes`, with `--json`, or non-terminal stdin) without acquiring a store lock or writing files.
+- The store lock is not held while prompting. After acceptance, only the alarm IDs counted in the prompt that are still eligible are changed under one store lock, saved at most once, and the **actual** count is printed (it can be lower than the prompt count if another terminal changed an alarm meanwhile; newly added alarms are not touched). With count 0 after the race, nothing is saved.
+- Human success prints `Dismissed <n> alarm(s).` or `Cancelled <n> alarm(s).`; under `--json` the success document is `{"action": "dismiss", "count": <n>}` or `{"action": "cancel", "count": <n>}`. See `ADR-006`.
 
 ### Time and Timezone Rules
 
@@ -105,6 +122,7 @@ Global option: `--store PATH` (before the subcommand) overrides the state file l
 - Snooze always computes the new trigger from the current clock, never from the old trigger; snoozed alarms can be snoozed again.
 - Labels cannot contain newlines or control characters (`\n`, `\r`, `\t`, `unicodedata` category `Cc`); blank or control-containing labels are rejected.
 - Displayed times (human and JSON) are second precision with no microseconds; stored state retains full precision.
+- Human `set` remaining time rounds up with `math.ceil` to the next whole second: any positive fractional remainder shows `1s`, exact seconds are unchanged, and `set 1s` never shows `Rings in 0s`.
 
 ### Alarm Lifecycle
 
@@ -125,7 +143,8 @@ Terminal states (`cancelled`, `dismissed`) cannot be cancelled, snoozed, or dism
 {"alarm": {"id": "3f9a1c2b", "label": "Morning review", "timezone": "Asia/Kolkata", "status": "scheduled", "next_trigger_at": "2026-12-23T01:30:00+00:00"}}
 ```
 
-- `set`, `cancel`, `snooze`, `dismiss`: `{"alarm": <alarm-object>}`
+- Single-target `set`, `cancel TARGET`, `snooze`, `dismiss TARGET`: `{"alarm": <alarm-object>}`
+- Bulk `cancel --all` / `dismiss --all`: `{"action": "cancel"|"dismiss", "count": <actual count>}`
 - `list`: `{"alarms": [<alarm-object>, ...]}`
 - Domain errors: `{"error": {"code": "<ERROR_CODE>", "message": "<message>"}}` on stdout, with the process exit code from the table below and nothing on stderr.
 - Argparse usage errors (missing command/flag, unknown flag) keep argparse's standard stderr output and exit code `2`; misspelled commands add a `Did you mean '<command>'?` suggestion from `difflib`.
@@ -144,7 +163,7 @@ Terminal states (`cancelled`, `dismissed`) cannot be cancelled, snoozed, or dism
 |---|---|---|
 | `INVALID_TIME` | `2` | Malformed absolute/duration time, huge `set` duration, or invalid `--interval`. |
 | `INVALID_TIMEZONE` | `2` | Unknown/empty IANA timezone or invalid local `TZ`. |
-| `INVALID_ALARM` | `2` | Blank/control-containing label, empty target, invalid/huge snooze minutes, or invalid `--exec` command. |
+| `INVALID_ALARM` | `2` | Blank/control-containing label, empty target, invalid/huge snooze minutes, invalid `--exec` command, both/neither `TARGET` and `--all`, bulk confirmation without `--yes` on `--json`/non-TTY, or `clear`. |
 | `ALARM_NOT_FOUND` | `1` | Target resolves to no alarm (ID/prefix or active label). |
 | `AMBIGUOUS_ALARM_ID` | `1` | ID prefix or active label matches multiple alarms (message lists IDs and labels). |
 | `INVALID_ALARM_STATE` | `1` | Disallowed state transition. |
@@ -208,7 +227,7 @@ More detail: [Architecture](docs/architecture.md) · [ADRs](docs/adr/) · [Engin
 This repository is also a small, review-first software factory:
 
 - **Spec-driven development:** every feature has an approved specification before implementation — [`SPEC-001`](docs/specs/SPEC-001-domain-and-store.md), [`SPEC-002`](docs/specs/SPEC-002-scheduling-and-cli.md), [`SPEC-003`](docs/specs/SPEC-003-watch-and-notifications.md), with [`TEMPLATE.md`](docs/specs/TEMPLATE.md).
-- **Architecture governance:** architecture decisions are recorded as ADRs (`ADR-001`–`ADR-005`) and implemented as code; `ADR-005` covers the non-blocking repeating `SoundPlayer` design.
+- **Architecture governance:** architecture decisions are recorded as ADRs (`ADR-001`–`ADR-006`) and implemented as code; `ADR-005` covers the non-blocking repeating `SoundPlayer`, and `ADR-006` covers two-phase bulk actions with confirmation outside the store lock.
 - **Traceability:** [`docs/traceability.md`](docs/traceability.md) maps every requirement (`FR-*`) through specs, ADRs, modules, tests, and PRs, including the usability-and-reuse fix PR.
 - **Agent constitution and rules:** [`AGENTS.md`](AGENTS.md) is the canonical entry point, with thin [`CLAUDE.md`](CLAUDE.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md) shims and modular rules in [`docs/engineering/rules/`](docs/engineering/rules/).
 - **Quality gates:** `ruff format --check`, `ruff check`, `mypy --strict`, `pytest` (including AST architecture checks), required PR template sections, and human review/merge in the original workflow.
@@ -224,7 +243,7 @@ uv run mypy src tests
 uv run pytest -v
 ```
 
-Test suite (101 tests) covers store schema/locking/atomicity, shared duration/time parsing/rollover/DST, overflow and labels, state transitions including re-snooze, ID/label lookup and ambiguity messages, CLI human/JSON contracts, feedback and typo suggestions, watch loop live reload, injecting a fake `SoundPlayer` and testing `CommandSoundPlayer` with fake processes (no real audio), notifier safety, real signal exit, and architecture boundaries. CI runs the same gates on Python 3.11, 3.12, and 3.13.
+Test suite (115 tests) covers store schema/locking/atomicity, shared duration/time parsing/rollover/DST, overflow and labels, state transitions including re-snooze, ID/label lookup and ambiguity messages, bulk cancel/dismiss eligibility/counts/one-lock semantics, confirmation accepted/declined/empty/EOF/`Ctrl+C`/JSON/non-TTY/`--yes`, race handling and lock-not-held-during-prompt, `clear` rejection, rounded-up remaining time, CLI human/JSON contracts, feedback and typo suggestions, watch loop live reload, injecting a fake `SoundPlayer` and testing `CommandSoundPlayer` with fake processes (no real audio), notifier safety, real signal exit, and architecture boundaries. CI runs the same gates on Python 3.11, 3.12, and 3.13.
 
 Manual end-to-end check in a temporary store:
 
@@ -243,7 +262,8 @@ uv run alrm --store "$STATE" list --all
 - **Notifications and sound:** OS notifications and platform sound playback (`afplay`/`paplay`) cover macOS and Linux only; missing/unusable players fall back to the terminal bell; no bundled audio files.
 - **No recurring weekday schedules** (`--days mon,wed,fri`) in v1.
 - **Storage:** single-user JSON file; no database, cloud sync, encryption, or migrations beyond rejecting unknown schema versions.
-- **Potential v2 ideas:** optional background daemon, recurring alarms, JSON schema migrations, Windows locking, release automation/PyPI publishing.
+- **Bulk confirmation:** interactive confirmation requires a terminal on stdin; scripts and JSON callers must pass `--yes`. There is no undo for bulk actions, and a concurrent change during confirmation can lower the actual count below the prompted count (the actual count is printed) while alarms change eligibility. See `ADR-006`.
+- **Potential v2 ideas:** optional background daemon, recurring alarms, JSON schema migrations, Windows locking, bulk snooze, selection filters, undo, release automation/PyPI publishing.
 
 ## License
 

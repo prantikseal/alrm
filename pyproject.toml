@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alrm"
-version = "0.1.0"
+version = "1.0.0"
 description = "A dependency-free terminal alarm clock with scriptable output."
 requires-python = ">=3.11"
 dependencies = []

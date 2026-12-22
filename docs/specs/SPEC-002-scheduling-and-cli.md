@@ -5,8 +5,8 @@
 > **Reviewer / Approver:** Prantik Kumar Seal (approval delegated to the coding agent for the autonomous continuation, 2026-12-22)
 > **Approval date:** 2026-12-22
 > **Related requirements:** `FR-1`, `FR-2`, `FR-3`, `FR-4`, `FR-5`, `FR-6`
-> **Related ADRs:** `ADR-001`, `ADR-002`, `ADR-003`
-> **Target PRs:** PR 3 (`prantik/feat/alarm-service-core`) and PR 4 (`prantik/feat/cli-commands`)
+> **Related ADRs:** `ADR-001`, `ADR-002`, `ADR-003`, `ADR-006`
+> **Target PRs:** PR 3 (`prantik/feat/alarm-service-core`), PR 4 (`prantik/feat/cli-commands`), bulk follow-up (`prantik/feat/bulk-actions`)
 
 ## 1. Scope and Purpose
 
@@ -60,10 +60,25 @@ States and allowed transitions (unchanged from `docs/architecture.md`):
 - `poll_due_alarms` returns only alarms newly transitioned to `RINGING` in this call, sorted by `(next_trigger_at, id)`; already-ringing and terminal alarms are ignored and not returned. If none are due it does not call `save_all`.
 - Terminal alarms are persisted with their last `next_trigger_at`; no operation other than list `--all` exposes them by default.
 
+### 2.3.1 Bulk actions and confirmation (`cancel --all` / `dismiss --all`, `ADR-006`)
+
+- **Eligibility:** `dismiss --all` targets all alarms currently in `RINGING` or `SNOOZED` (not `SCHEDULED`, not terminal). `cancel --all` targets all alarms currently in `SCHEDULED`, `SNOOZED`, or `RINGING` (not terminal). Target statuses transition to `DISMISSED` / `CANCELLED` respectively; every other alarm is left untouched.
+- **Preview methods:** `AlarmService.dismissable_alarm_ids()` and `cancellable_alarm_ids()` return eligible alarm IDs from a `store.load_all()` snapshot without acquiring the store lock and without mutating state.
+- **Bulk mutation methods:** `dismiss_alarms(alarm_ids)` and `cancel_alarms(alarm_ids)` each run under exactly one `with store.lock():` block: reload, transition only supplied IDs whose current status is still eligible, save once if the actual count is greater than zero (skip save when 0), and return the actual transitioned count. IDs not present, no longer eligible, or newly added alarms after preview are untouched.
+- **CLI exactly-one rule:** `cancel` and `dismiss` require exactly one of `TARGET` or `--all`. Neither or both raise `InvalidAlarmError` (`INVALID_ALARM`, exit 2) before any state change; with `--json` this is a JSON error envelope. With `TARGET`, behavior is the existing single-alarm operation and never prompts (even on non-TTY/JSON); `--yes` is accepted and ignored for single targets.
+- **Two-phase bulk flow:** the CLI previews eligible IDs/count before prompting. If the count is 0, it skips the question and succeeds with count 0 (even without `--yes`, with `--json`, or with non-terminal stdin); the bulk mutation call still performs its single locked read and returns 0 without writing. If count > 0:
+  - `--yes` skips the question entirely (works with `--json` and non-terminal stdin).
+  - Without `--yes`, if stdin is not a terminal (`isatty()` false) or `--json` is set, fail before prompting with `InvalidAlarmError` (`INVALID_ALARM`, exit 2), no prompt and no state change.
+  - Otherwise prompt on **stderr** with trailing space: `Dismiss <count> alarm? [y/N] ` / `Cancel <count> alarm? [y/N] ` (singular `alarm` when count is 1, otherwise `alarms`; e.g. `Dismiss 5 alarms? [y/N] `). Read one line from stdin. Only `y` or `yes` after trimming surrounding whitespace and lower-casing proceeds. Empty/Enter, any other text, EOF, and `Ctrl+C` abort with no changes, no stdout, stderr `Aborted.`, exit `0`. The store lock is not held while waiting for input.
+  - After acceptance, the same preview IDs are passed to the bulk mutation; it acts only on those still eligible and reports the actual count (which may be lower than the prompted count under concurrent changes). If all previewed alarms became ineligible, it reports 0 and writes nothing (still one locked read).
+- **Outputs:** human success prints `Dismissed <count> alarm(s).` or `Cancelled <count> alarm(s).` (`1 alarm`, otherwise `alarms`); count 0 prints `Dismissed 0 alarms.` / `Cancelled 0 alarms.`. `--json` bulk success emits one pure JSON document `{"action": "dismiss", "count": <actual>}` or `{"action": "cancel", "count": <actual>}` followed by newline. Prompt/abort diagnostics are stderr only; declined/aborted bulk commands produce empty stdout.
+- **`clear`:** `alrm clear [--json]` is recognized but always rejected with `InvalidAlarmError` (`INVALID_ALARM`, exit 2) whose message suggests both `alrm dismiss --all` and `alrm cancel --all`; it changes nothing (no store write or load needed). Without `--json` the error is on stderr; with `--json` it is the standard JSON error envelope on stdout.
+- **Rounding:** `format_duration` rounds remaining time **up** to the next whole second (`math.ceil`), so `set 1s` never displays `Rings in 0s` and a 0.001s positive remainder displays `1s`.
+
 ### 2.4 Public service API (`service.py`, `__init__.py`)
 
 - `AlarmService(store, *, clock=None)` uses the injected `Clock`, or `SystemClock` (returns `datetime.now(UTC)`) when omitted.
-- Methods: `set_alarm`, `list_alarms`, `get_alarm`, `cancel_alarm`, `snooze_alarm`, `dismiss_alarm`, `poll_due_alarms`, and `time_remaining` with signatures in §5.1. `time_remaining(alarm)` returns `max(alarm.next_trigger_at - now_utc, 0)` using the injected clock.
+- Methods: `set_alarm`, `list_alarms`, `get_alarm`, `cancel_alarm`, `snooze_alarm`, `dismiss_alarm`, `poll_due_alarms`, `time_remaining`, `dismissable_alarm_ids`, `cancellable_alarm_ids`, `dismiss_alarms`, and `cancel_alarms` with signatures in §5.1. `time_remaining(alarm)` returns `max(alarm.next_trigger_at - now_utc, 0)` using the injected clock.
 - `create_alarm_service(store_path=None, *, clock=None) -> AlarmService` builds a `JsonAlarmStore(store_path)` and returns an `AlarmService`; this is the public seam that lets `cli/` obtain a service without importing `alrm.internal`.
 - `src/alrm/__init__.py` re-exports the public contract: `Alarm`, `AlarmStatus`, `ErrorCode`, `AlarmStore`, `Clock`, `Sleeper`, `Notifier`, `AlarmService`, `create_alarm_service`, `AppError` and all concrete error subclasses, plus `__version__`.
 
@@ -75,23 +90,26 @@ Global synopsis: `alrm [--store PATH] <command> ...`. `--store PATH` is a global
 |---|---|---|
 | `set TIME [--label TEXT] [--tz IANA] [--json]` | `TIME` per §2.1 (clock or bare/`+` duration); label/tz per §2.2 | Calls `set_alarm`; prints created alarm; human mode adds a second feedback line with time remaining and `watch` reminder. |
 | `list [--all] [--json]` | `--all` includes terminal alarms | Calls `list_alarms(include_all=...)`. |
-| `cancel TARGET [--json]` | ID prefix or exact label per §2.3 | Calls `cancel_alarm`. |
+| `cancel [TARGET] [--all] [--yes] [--json]` | Exactly one of `TARGET` (ID prefix or exact label per §2.3) or `--all`; `--yes` skips bulk confirmation | Single target calls `cancel_alarm`; `--all` uses confirmed bulk cancel per §2.3.1. |
 | `snooze TARGET [--minutes N] [--json]` | `TARGET` prefix/label; `--minutes` default `5` (positive integer string; invalid/huge become domain errors); re-snooze allowed | Calls `snooze_alarm`. |
-| `dismiss TARGET [--json]` | ID prefix or exact label | Calls `dismiss_alarm`. |
+| `dismiss [TARGET] [--all] [--yes] [--json]` | Exactly one of `TARGET` or `--all`; `--yes` skips bulk confirmation | Single target calls `dismiss_alarm`; `--all` uses confirmed bulk dismiss per §2.3.1. |
+| `clear [--json]` | Always rejected; no state change | Exits with `INVALID_ALARM` suggesting `dismiss --all` or `cancel --all` (§2.3.1). |
 
 - `cli/parser.py` builds the argparse parser; `cli/handlers.py` dispatches; `cli/presenter.py` renders human/JSON output; `cli/__init__.py` exposes `main(argv: Sequence[str] | None = None, *, clock: Clock | None = None, sound: SoundPlayer | None = None) -> int` (sound wiring is defined in `SPEC-003`). `__main__.py` executes `raise SystemExit(main())`.
 - **Command suggestions:** an unknown subcommand (for example `alrm dismis`) is never auto-run; argparse exits `2` with usage/error and a `Did you mean '<command>'?` suggestion produced with `difflib.get_close_matches`. Unknown flags/missing arguments keep standard argparse behavior without a command suggestion.
 - `main` catches `AppError` and returns its `exit_code`; success returns `0`. `cli/` imports only stdlib, `alrm.service`, `alrm.types`, `alrm.errors`, and its own submodules (never `alrm.internal`).
 - `--json` success shapes:
-  - `set`/`cancel`/`snooze`/`dismiss`: one JSON object `{"alarm": <alarm-object>}` followed by a newline.
+  - single-target `set`/`cancel`/`snooze`/`dismiss`: one JSON object `{"alarm": <alarm-object>}` followed by a newline.
+  - bulk `cancel --all`/`dismiss --all`: one JSON object `{"action": "cancel"|"dismiss", "count": <actual count>}` followed by a newline.
   - `list`: one JSON object `{"alarms": [<alarm-object>, ...]}` followed by a newline.
   - `<alarm-object>` fields: `id` (string), `label` (string or null), `timezone` (string), `status` (lowercase enum value), `next_trigger_at` (UTC ISO 8601 string at second precision, e.g. `2026-12-23T01:30:00+00:00`; microseconds are stripped from displayed JSON even if persisted state holds them). `--json` stdout is pure JSON: no feedback, startup banners, bells, or diagnostics are written to stdout.
 - `--json` error shape: `{"error": {"code": "<ErrorCode value>", "message": "<message>"}}` to stdout, followed by a newline, with `exit_code` from the error and nothing on stderr. Argparse usage errors (unknown command/flag/missing positional) remain standard argparse stderr + exit 2 and are not JSON-enveloped.
 - Human mode:
-  - Single-alarm commands (`set`, `cancel`, `snooze`, `dismiss`) print one line:
+  - Single-target commands (`set`, `cancel TARGET`, `snooze`, `dismiss TARGET`) print one line:
     `<status> <id> <local_iso> <timezone> <label-or-"-">`
     where `<local_iso>` is the shared local-time formatter output: `next_trigger_at.astimezone(ZoneInfo(alarm.timezone)).isoformat(timespec="seconds")` (no microseconds). The shared formatter lives in `cli/presenter.py` and is reused by `cli/notifier.py`.
-  - `set` in human mode additionally prints a second line with time remaining and the watch reminder, using `service.time_remaining(alarm)` and a compact duration formatter: `Rings in <duration>. alrm watch must be running to hear it.` (for example `Rings in 1h 30m. alrm watch must be running to hear it.`). JSON mode does not add this line.
+  - `set` in human mode additionally prints a second line with time remaining and the watch reminder, using `service.time_remaining(alarm)` and a compact duration formatter: `Rings in <duration>. alrm watch must be running to hear it.` (for example `Rings in 1h 30m. alrm watch must be running to hear it.`). `format_duration` rounds up with `math.ceil` to the next whole second, so a positive sub-second remainder is `1s` and exact seconds are unchanged. JSON mode does not add this line.
+  - Bulk `cancel --all` / `dismiss --all` in human mode print `Cancelled <count> alarm(s).` / `Dismissed <count> alarm(s).` after confirmation (singular `alarm` for 1, otherwise `alarms`); declined/aborted bulk commands print nothing to stdout and exit 0 with `Aborted.` on stderr.
   - `list`: if empty print `No alarms.`; otherwise a space-aligned table with columns in order `STATUS ID NEXT_TRIGGER TIMEZONE LABEL` (rows use the same local second-precision formatter and `-` for missing label).
   - Domain errors in human mode print `error: <message>` to stderr and nothing to stdout, returning `exit_code`.
 - `--minutes` strings that are not base-10 integers, or are non-positive, raise `InvalidAlarmError` (`"snooze minutes must be a positive integer"`); huge positive integer strings raise `InvalidAlarmError` (too large) rather than overflowing; booleans are not accepted by the service. Labels with newlines/control characters raise `InvalidAlarmError` (`"alarm label must not contain newlines or control characters"`).
@@ -132,6 +150,16 @@ Global synopsis: `alrm [--store PATH] <command> ...`. `--store PATH` is a global
 - **AC-002.23:** Given human `set`, then stdout contains the created alarm line plus `Rings in <duration>. alrm watch must be running to hear it.` using the time remaining from the injected clock; `--json` stdout remains only the `{"alarm": ...}` document (no feedback).
 - **AC-002.24:** Given a mistyped subcommand such as `alrm dismis`, then the CLI exits `2`, prints an argparse error plus `Did you mean 'dismiss'?` (from `difflib`), and never runs the suggested command or writes state.
 - **AC-002.25:** Given a label containing newline/control characters via service or CLI, then `InvalidAlarmError`/`INVALID_ALARM` is returned and no alarm is persisted; given stored fractional-second timestamps, then human and `--json` displayed times omit microseconds while persisted state remains full precision.
+- **AC-002.26:** Given mixed alarm statuses, when `dismiss --all` is confirmed, then every `RINGING`/`SNOOZED` alarm becomes `DISMISSED` while `SCHEDULED`/terminal alarms are untouched, and the actual count is printed; when `cancel --all` is confirmed, then every `SCHEDULED`/`SNOOZED`/`RINGING` alarm becomes `CANCELLED` while terminal alarms are untouched, and the actual count is printed. Each bulk mutation performs load/transform/save inside one `with store.lock():` block (and no save when count is 0).
+- **AC-002.27:** Given `cancel` or `dismiss`, exactly one of `TARGET` or `--all` is required; neither or both raise `InvalidAlarmError` (exit 2, JSON envelope under `--json`) with no state change; single-target commands never prompt and accept non-TTY/`--json` without `--yes`.
+- **AC-002.28:** Given a bulk action with zero eligible alarms, then no question is asked, the command succeeds (exit 0) and reports count 0 in human or JSON form even without `--yes`, with `--json`, or with non-terminal stdin; state is unchanged.
+- **AC-002.29:** Given a positive-count bulk action on an interactive terminal without `--yes`, then a prompt `Dismiss <n> alarm(s)? [y/N] ` or `Cancel <n> alarm(s)? [y/N] ` is written to stderr while the store lock is not held; only `y`/`yes` (case-insensitive, surrounding whitespace trimmed) proceeds; Enter/empty, other text, EOF, and `Ctrl+C` leave state unchanged, write nothing to stdout, write `Aborted.` to stderr, and exit 0.
+- **AC-002.30:** Given a positive-count bulk action with `--yes`, then no question is asked and the action proceeds even with `--json` or non-terminal stdin; without `--yes`, `--json` or non-terminal stdin fails before prompting with `InvalidAlarmError`/`INVALID_ALARM` (exit 2, JSON error envelope under `--json`), no prompt and no state change.
+- **AC-002.31:** Given a bulk confirmation where alarms are changed concurrently between preview and acceptance, then only the previewed IDs still eligible under the mutation lock are transitioned; removed/terminal alarms and alarms added after the preview are not acted on; the output count is the actual transitioned count (0 with no save if none remain).
+- **AC-002.32:** Given `--yes --json` bulk success, then stdout is one pure JSON document `{"action": "cancel"|"dismiss", "count": <n>}` plus newline; human success prints `Cancelled <n> alarm(s).` / `Dismissed <n> alarm(s).`; prompts/aborts/diagnostics never appear on stdout.
+- **AC-002.33:** Given `alrm clear` (with or without `--json`), then it exits with `InvalidAlarmError`/`INVALID_ALARM` (exit 2) suggesting `dismiss --all` or `cancel --all`, changes no state, and uses the standard human stderr or JSON error envelope based on `--json`.
+- **AC-002.34:** Given remaining time with a positive fractional-second part, then displayed `Rings in` duration rounds up to the next whole second (`math.ceil`); exact whole seconds are unchanged, and `set 1s` never displays `Rings in 0s`.
+- **AC-002.35:** Given the full suite and gates, then `uv sync --locked`, `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy src tests`, and `uv run pytest -v` pass, including CI on Python 3.11–3.13.
 
 ## 5. Input and Output Contracts
 
@@ -157,6 +185,10 @@ class AlarmService:
     def dismiss_alarm(self, alarm_id: str) -> Alarm: ...
     def poll_due_alarms(self) -> list[Alarm]: ...
     def time_remaining(self, alarm: Alarm) -> timedelta: ...
+    def dismissable_alarm_ids(self) -> list[str]: ...
+    def cancellable_alarm_ids(self) -> list[str]: ...
+    def dismiss_alarms(self, alarm_ids: Sequence[str]) -> int: ...
+    def cancel_alarms(self, alarm_ids: Sequence[str]) -> int: ...
 
 
 def create_alarm_service(
@@ -176,7 +208,7 @@ def main(argv: Sequence[str] | None = None, *, clock: Clock | None = None) -> in
 |---|---|---|---|
 | Bad absolute/relative time or interval string | `InvalidTimeError` | `INVALID_TIME` | 2 |
 | Unknown/empty timezone (`--tz` or invalid `TZ`) | `InvalidTimezoneError` | `INVALID_TIMEZONE` | 2 |
-| Blank/control-containing label, empty target, invalid/huge snooze minutes | `InvalidAlarmError` | `INVALID_ALARM` | 2 |
+| Blank/control-containing label, empty target, invalid/huge snooze minutes, missing/both TARGET and --all, bulk confirmation without `--yes` on JSON/non-TTY, `clear` | `InvalidAlarmError` | `INVALID_ALARM` | 2 |
 | Bad absolute/duration time or huge `set` duration | `InvalidTimeError` | `INVALID_TIME` | 2 |
 | Target resolves to zero alarms | `AlarmNotFoundError` | `ALARM_NOT_FOUND` | 1 |
 | ID prefix or active label matches multiple alarms | `AmbiguousAlarmIdError` | `AMBIGUOUS_ALARM_ID` | 1 |
@@ -212,6 +244,7 @@ Human single-line example: `scheduled 3f9a1c2b 2026-12-23T06:30:00+05:30 Asia/Ko
 - `list_alarms`/`get_alarm` never mutate state and never write to the store.
 - All duration parsing flows through `internal/util.parse_duration`; arithmetic that would overflow raises domain errors. Labels never contain newlines/controls. Displayed timestamps are second-precision; persisted timestamps keep full precision.
 - ID/label lookup precedence is deterministic: non-matching ID prefixes fall through to active-label matching only; ambiguity messages include every matching `id (label)`.
+- Bulk actions use the two-phase protocol in `ADR-006`: the store lock is never held while prompting; bulk mutation methods lock once, act only on previewed IDs still eligible, save at most once, and return the actual count. Zero-match bulk actions skip the prompt and succeed with 0. `clear` is always rejected and changes nothing. Remaining-time formatting rounds positive fractions up to the next whole second.
 
 ## 7. Edge Cases and Failure Scenarios
 
@@ -226,11 +259,12 @@ Human single-line example: `scheduled 3f9a1c2b 2026-12-23T06:30:00+05:30 Asia/Ko
 - `set_alarm` generation collision retries with fresh random IDs; unique IDs enforced by store validation.
 - CLI `--json` errors keep stdout parseable and stderr empty; human errors write only stderr; argparse usage errors are unaffected except unknown-command suggestions.
 - A missing/failed store raises `StorageError` and the CLI returns exit 3 with the standard error envelope.
+- Bulk: `cancel --all` / `dismiss --all` with both or neither target; zero eligible (no prompt); `--yes` with JSON/non-TTY; `--json`/non-TTY without `--yes` (fail before prompt); interactive `y`, `YES`, ` y ` accepted; `n`, empty Enter, arbitrary text, EOF, `Ctrl+C` aborted with no state/stdout and exit 0; prompt while lock not held; alarm removed/state-changed or added between preview and acceptance (only counted still-eligible IDs acted on, actual count reported, zero remaining skips save); `clear` rejected with suggestions and no change; `set 1s` rounding up (never `Rings in 0s`).
 
 ## 8. Testing Requirements
 
 - **`tests/test_alarm_service.py`:** parsing (absolute/duration/bare/optional-plus valid/invalid), timezone resolution, rollover, relative trigger, DST fold/gap examples, ID/label validation including control chars, list filtering/sorting, ID prefix/label/ambiguity lookup, all state transitions/invalid transitions including re-snooze, snooze default/custom/overflow minutes, huge duration overflow, `time_remaining`, overdue polling/no duplicate ringing/no-save-when-empty, lock usage through real `JsonAlarmStore` persistence across instances, and `create_alarm_service`.
-- **`tests/test_cli.py`:** success flows for all five commands (human + `--json`), `--all`, global `--store`, JSON error envelopes/exit codes for invalid time/tz/minutes/overflow/unknown/ambiguous/state/control-label errors, set feedback + watch reminder, label lookup, command suggestions, second-precision human/JSON times, human error stderr/stdout separation, empty list output, `python -m alrm`/main return codes, and argparse usage errors.
+- **`tests/test_cli.py`:** success flows for all five commands (human + `--json`), `--all`, global `--store`, JSON error envelopes/exit codes for invalid time/tz/minutes/overflow/unknown/ambiguous/state/control-label errors, set feedback + watch reminder, label lookup, command suggestions, second-precision human/JSON times, human error stderr/stdout separation, empty list output, `python -m alrm`/main return codes, argparse usage errors, and all bulk/confirmation/clear/rounding scenarios: accepted `y`/`YES`, declined `n`/empty/other/EOF/`Ctrl+C`, non-TTY and `--json` without `--yes`, `--yes` bypass, zero-match no-prompt, both/neither target+`--all`, race changes during prompt, lock-not-held-during-prompt, actual count lower than prompt, `clear` guidance/no-change, and `set 1s` rounding.
 - **`tests/test_store.py`:** label control-character rejection on write/load and unchanged schema version 1.
 - All tests are deterministic with injected fake `Clock`, `SoundPlayer`, and `Sleeper` implementations; no real sleeps/network/sound; Given/When/Then naming; complete type annotations.
 - Full gates: `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy src tests`, `uv run pytest -v` on Python 3.11–3.13.
@@ -250,7 +284,7 @@ Human single-line example: `scheduled 3f9a1c2b 2026-12-23T06:30:00+05:30 Asia/Ko
 
 | Requirement | Acceptance criteria | Planned modules | Planned tests | PR |
 |---|---|---|---|---|
-| `FR-1`, `FR-2`, `FR-3`, `FR-4`, `FR-5` | `AC-002.1`–`AC-002.18`, `AC-002.21` | `internal/util.py`, `internal/reader.py`, `internal/writer.py`, `service.py`, `__init__.py`, `cli/{parser,handlers,presenter,__init__}.py`, `__main__.py` | `tests/test_alarm_service.py`, `tests/test_cli.py`, `tests/test_architecture.py` | PR 3, PR 4 |
+| `FR-1`, `FR-2`, `FR-3`, `FR-4`, `FR-5` | `AC-002.1`–`AC-002.35` | `internal/util.py`, `internal/reader.py`, `internal/writer.py`, `service.py`, `__init__.py`, `cli/{parser,handlers,presenter,__init__}.py`, `__main__.py` | `tests/test_alarm_service.py`, `tests/test_cli.py`, `tests/test_architecture.py` | PR 3, PR 4; bulk follow-up |
 | `FR-6` (`watch` primitives) | `AC-002.12`, `AC-002.13`, `AC-002.20` | `internal/reader.py` (`find_due_alarms`), `internal/writer.py` (`mark_due_alarms_ringing`), `service.py` (`poll_due_alarms`) | `tests/test_alarm_service.py` | PR 3 (full watch in PR 5 / `SPEC-003`) |
 
-**Approval record:** Approved 2026-12-22 by Prantik Kumar Seal; approval authority delegated to the coding agent for this autonomous run. Implementation starts only after this approval record and status were committed. Any ambiguity or infeasibility discovered during implementation must stop work and amend this spec rather than silently redefining behavior.
+**Approval record:** Approved 2026-12-22 by Prantik Kumar Seal; approval authority delegated to the coding agent for this autonomous run. The bulk-action/confirmation/clear/time-rounding updates were explicitly approved by the owner for the `prantik/feat/bulk-actions` PR. Implementation starts only after this approval record and status were committed. Any ambiguity or infeasibility discovered during implementation must stop work and amend this spec rather than silently redefining behavior.

@@ -71,6 +71,7 @@ Concrete field names, method signatures, error codes, and exit-code values are f
 - `AlarmStore` is the protocol consumed by the service. `InMemoryAlarmStore` supports fast, deterministic tests. `JsonAlarmStore` is the file-backed implementation used by the CLI.
 - Default location: `~/.local/state/alrm/alarms.json`, overridable by `ALRM_STATE_FILE` or a `--store` option.
 - Read-modify-write operations take an advisory lock on a sibling lock file (`<state>.lock`) via `fcntl.flock`, write to a temporary file in the same directory, flush/replace atomically with `os.replace`, and validate the JSON schema on load.
+- Bulk actions preview eligible IDs from an unlocked snapshot, confirm outside the lock, then mutate only those counted IDs that remain eligible under one short lock; see `ADR-006`.
 - Locking the lock file rather than the data file keeps the lock stable when `os.replace` swaps the data file inode.
 - Corrupted, unreadable, or invalid-schema state raises `StorageError`; it must not be silently overwritten.
 - `watch` reloads state from the store on every poll tick so commands issued in other terminals are observed without restarting the loop.
@@ -101,6 +102,8 @@ States: `SCHEDULED`, `RINGING`, `SNOOZED`, `DISMISSED`, `CANCELLED`.
 | `RINGING` | user `dismiss` | `DISMISSED` | Terminal. |
 | `SNOOZED` | user `dismiss` | `DISMISSED` | Terminal. |
 | `SCHEDULED`, `RINGING`, `SNOOZED` | user `cancel` | `CANCELLED` | Terminal. |
+| `RINGING`, `SNOOZED` | confirmed `dismiss --all` | `DISMISSED` | Applies only to counted IDs still eligible; one lock/save. |
+| `SCHEDULED`, `RINGING`, `SNOOZED` | confirmed `cancel --all` | `CANCELLED` | Applies only to counted IDs still eligible; one lock/save. |
 | Any other transition | — | rejected | Raises `InvalidAlarmStateError`. |
 
 Invariants:
@@ -109,7 +112,9 @@ Invariants:
 - A ringing alarm is fired once per ringing episode; repeated watch ticks do not emit duplicate alerts until state changes.
 - IDs are unique; lookup accepts a full ID or unique ID prefix first, then an exact label (case-insensitive) among active alarms. ID matches win; ambiguous matches raise `AmbiguousAlarmIdError` with matching IDs and labels.
 - State changes are persisted before success is reported to the user.
-- Labels reject newlines and control characters; human/JSON displayed times omit microseconds.
+- Bulk actions never hold the store lock while prompting; confirmation is on stderr (unless `--yes`), zero matches skip the prompt and succeed with 0, and only alarms counted in the prompt that are still eligible are changed under one store lock. `--json`/non-terminal stdin require `--yes` for positive counts.
+- `clear` is not an alias for bulk actions; it exits with a validation error suggesting `dismiss --all` or `cancel --all` and changes nothing.
+- Labels reject newlines and control characters; human/JSON displayed times omit microseconds; remaining-time display rounds up to the next whole second.
 
 ## 7. CLI Transport and Notifications
 
@@ -118,7 +123,8 @@ Invariants:
 - `watch` runs in the foreground, handles `SIGINT`/`SIGTERM` cleanly, and supports `--once` for one evaluation. Human `watch` prints the active alarm count and next trigger at start; `--json` stdout stays pure JSONL.
 - Alerting baseline is the terminal bell. `--notify` uses fixed platform commands, and `--exec CMD` runs a user hook; both use argv-based subprocess calls with `shell=False`. Notification failures are reported but non-fatal to the watch loop. See `ADR-004`.
 - While any alarm is `RINGING`, `watch` drives one injectable `SoundPlayer` loop (`--sound PATH` overrides the platform sound file; missing/unusable playback falls back to a repeating terminal bell). Playback never blocks polling, overlaps itself, or outlives `watch`; several ringing alarms share one player. See `ADR-005`.
-- CLI output: human `set` adds a second line with time remaining and a reminder that `watch` must be running; displayed times have second precision (no microseconds); command typos get a `difflib` suggestion only (never auto-run); `--json` stdout remains pure JSON.
+- CLI output: human `set` adds a second line with time remaining (rounded up to the next whole second) and a reminder that `watch` must be running; displayed times have second precision (no microseconds); command typos get a `difflib` suggestion only (never auto-run); `--json` stdout remains pure JSON.
+- Bulk CLI: `cancel --all` and `dismiss --all` require exactly one of `TARGET` or `--all`, print the actual changed count (human or `{"action", "count"}` JSON), and use two-phase confirmation per `ADR-006`. Single-target commands never prompt.
 
 ## 8. Observability (CLI-Scoped)
 
@@ -148,6 +154,7 @@ Accepted ADRs are binding. If a task conflicts with an ADR, stop and propose a s
 | [ADR-003](adr/ADR-003-injected-time-and-sleeper.md) | Injected `Clock`, `Sleeper`, and `Notifier` protocols | Proposed (accept on PR 1 merge) |
 | [ADR-004](adr/ADR-004-safe-subprocess-hooks.md) | Argv-based `shell=False` subprocesses for `--notify` and `--exec` | Proposed (accept on PR 1 merge) |
 | [ADR-005](adr/ADR-005-repeating-sound-player.md) | Repeating alarm sound behind an injectable `SoundPlayer` protocol | Accepted (owner-approved for usability fix PR) |
+| [ADR-006](adr/ADR-006-bulk-confirmation-locking.md) | Two-phase bulk actions: confirm outside the lock, act on counted IDs under one lock | Accepted (owner-approved for bulk-actions PR) |
 
 ## 11. Deliberate Non-Goals
 

@@ -828,6 +828,34 @@ def test_given_bulk_prompt_when_race_changes_alarms_then_only_counted_eligible_i
     }
 
 
+def test_given_clear_when_run_then_errors_with_bulk_suggestions_and_no_change(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+    before = state_path.read_bytes()
+
+    code = main(["--store", str(state_path), "clear"], clock=_clock())
+    human = capsys.readouterr()
+    assert code == 2
+    assert human.out == ""
+    assert human.err.startswith("error: ")
+    assert "dismiss --all" in human.err
+    assert "cancel --all" in human.err
+    assert state_path.read_bytes() == before
+
+    code = main(["--store", str(state_path), "clear", "--json"], clock=_clock())
+    json_output = capsys.readouterr()
+    assert code == 2
+    assert json_output.err == ""
+    error = json.loads(json_output.out)["error"]
+    assert error["code"] == "INVALID_ALARM"
+    assert "dismiss --all" in error["message"]
+    assert "cancel --all" in error["message"]
+    assert state_path.read_bytes() == before
+
+
 def test_given_env_store_and_store_flag_when_setting_then_precedence_applies(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

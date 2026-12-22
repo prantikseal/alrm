@@ -57,6 +57,10 @@ def alarm_list_json(alarms: Sequence[Alarm]) -> str:
     )
 
 
+def watch_event_json(alarm: Alarm) -> str:
+    return json.dumps({"event": "ringing", "alarm": alarm_to_dict(alarm)}, ensure_ascii=False)
+
+
 def error_json(error: AppError) -> str:
     return json.dumps(
         {"error": {"code": error.code.value, "message": error.message}},

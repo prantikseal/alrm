@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import math
+import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -8,19 +11,29 @@ from alrm.internal import reader, writer
 from alrm.internal.store import JsonAlarmStore
 from alrm.internal.util import (
     SystemClock,
+    SystemSleeper,
     generate_alarm_id,
     next_absolute_trigger,
     parse_absolute_time,
     parse_relative_duration,
     resolve_timezone_name,
 )
-from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock
+from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock, Notifier, Sleeper
 
 
 class AlarmService:
-    def __init__(self, store: AlarmStore, *, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        store: AlarmStore,
+        *,
+        clock: Clock | None = None,
+        sleeper: Sleeper | None = None,
+        notifier: Notifier | None = None,
+    ) -> None:
         self._store = store
         self._clock = clock if clock is not None else SystemClock()
+        self._sleeper = sleeper if sleeper is not None else SystemSleeper()
+        self._notifier = notifier
 
     def _now_utc(self) -> datetime:
         now = self._clock.now()
@@ -92,10 +105,37 @@ class AlarmService:
                 self._store.save_all(alarms)
         return newly_ringing
 
+    def watch(
+        self,
+        *,
+        interval: float = 1.0,
+        once: bool = False,
+        stop_event: threading.Event | None = None,
+    ) -> Iterator[Alarm]:
+        if not math.isfinite(interval) or interval <= 0:
+            raise InvalidTimeError("interval must be a positive number")
+        stop = stop_event if stop_event is not None else threading.Event()
+        while not stop.is_set():
+            due_alarms = self.poll_due_alarms()
+            for alarm in due_alarms:
+                if self._notifier is not None:
+                    self._notifier.notify(alarm)
+                yield alarm
+            if once or stop.is_set():
+                return
+            self._sleeper.sleep(interval)
+
 
 def create_alarm_service(
     store_path: Path | None = None,
     *,
     clock: Clock | None = None,
+    sleeper: Sleeper | None = None,
+    notifier: Notifier | None = None,
 ) -> AlarmService:
-    return AlarmService(JsonAlarmStore(store_path), clock=clock)
+    return AlarmService(
+        JsonAlarmStore(store_path),
+        clock=clock,
+        sleeper=sleeper,
+        notifier=notifier,
+    )

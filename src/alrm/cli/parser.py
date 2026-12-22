@@ -64,4 +64,30 @@ def build_parser() -> argparse.ArgumentParser:
     dismiss_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
     _add_json_flag(dismiss_parser)
 
+    watch_parser = subparsers.add_parser("watch", help="Watch for due alarms in the foreground.")
+    watch_parser.add_argument(
+        "--interval",
+        metavar="S",
+        default="1.0",
+        help="Polling interval in seconds (default: 1.0).",
+    )
+    watch_parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Send an OS desktop notification when an alarm fires.",
+    )
+    watch_parser.add_argument(
+        "--exec",
+        dest="exec_command",
+        metavar="CMD",
+        default=None,
+        help="Run a command when an alarm fires.",
+    )
+    watch_parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Poll once and exit.",
+    )
+    _add_json_flag(watch_parser)
+
     return parser

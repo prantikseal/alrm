@@ -74,8 +74,6 @@ alrm cancel --all --yes --json
 Human `set` prints the alarm line plus a reminder such as:
 `Rings in 1h 30m. alrm watch must be running to hear it.` (remaining time is rounded up to the next whole second, so `set 1s` shows `1s`, never `0s`).
 
-`alrm clear` is intentionally not supported: it exits with an error suggesting `alrm dismiss --all` or `alrm cancel --all` and changes nothing.
-
 Watch for due alarms in one terminal while managing them from another:
 
 ```sh
@@ -98,7 +96,6 @@ Global option: `--store PATH` (before the subcommand) overrides the state file l
 | `alrm snooze TARGET` | `--minutes N`, `--json` | Snooze a `scheduled`, `ringing`, or `snoozed` alarm from now (default `5` minutes, positive integer; re-snooze allowed). |
 | `alrm dismiss [TARGET]` | `--all`, `--yes`, `--json` | Dismiss one `ringing` or `snoozed` alarm or, with `--all`, all ringing/snoozed alarms; exactly one of `TARGET` or `--all` is required. |
 | `alrm watch` | `--interval S`, `--notify`, `--sound PATH`, `--exec CMD`, `--once`, `--json` | Foreground poll loop (`--interval` default `1.0`s). |
-| `alrm clear` | `--json` | Not supported; exits 2 with a message suggesting `dismiss --all` or `cancel --all`; changes nothing. |
 
 `TARGET` accepts a full 8-character alarm ID, a unique ID prefix, or an exact label (case-insensitive, active alarms only). ID matches win over labels. Unknown targets raise `ALARM_NOT_FOUND`; ambiguous matches raise `AMBIGUOUS_ALARM_ID` with every matching `id (label)` listed. Typo'd commands such as `alrm dismis` print a `difflib` suggestion (`Did you mean 'dismiss'?`) and exit 2 without running anything.
 
@@ -163,7 +160,7 @@ Terminal states (`cancelled`, `dismissed`) cannot be cancelled, snoozed, or dism
 |---|---|---|
 | `INVALID_TIME` | `2` | Malformed absolute/duration time, huge `set` duration, or invalid `--interval`. |
 | `INVALID_TIMEZONE` | `2` | Unknown/empty IANA timezone or invalid local `TZ`. |
-| `INVALID_ALARM` | `2` | Blank/control-containing label, empty target, invalid/huge snooze minutes, invalid `--exec` command, both/neither `TARGET` and `--all`, bulk confirmation without `--yes` on `--json`/non-TTY, or `clear`. |
+| `INVALID_ALARM` | `2` | Blank/control-containing label, empty target, invalid/huge snooze minutes, invalid `--exec` command, both/neither `TARGET` and `--all`, or bulk confirmation without `--yes` on `--json`/non-TTY. |
 | `ALARM_NOT_FOUND` | `1` | Target resolves to no alarm (ID/prefix or active label). |
 | `AMBIGUOUS_ALARM_ID` | `1` | ID prefix or active label matches multiple alarms (message lists IDs and labels). |
 | `INVALID_ALARM_STATE` | `1` | Disallowed state transition. |
@@ -243,7 +240,7 @@ uv run mypy src tests
 uv run pytest -v
 ```
 
-Test suite (115 tests) covers store schema/locking/atomicity, shared duration/time parsing/rollover/DST, overflow and labels, state transitions including re-snooze, ID/label lookup and ambiguity messages, bulk cancel/dismiss eligibility/counts/one-lock semantics, confirmation accepted/declined/empty/EOF/`Ctrl+C`/JSON/non-TTY/`--yes`, race handling and lock-not-held-during-prompt, `clear` rejection, rounded-up remaining time, CLI human/JSON contracts, feedback and typo suggestions, watch loop live reload, injecting a fake `SoundPlayer` and testing `CommandSoundPlayer` with fake processes (no real audio), notifier safety, real signal exit, and architecture boundaries. CI runs the same gates on Python 3.11, 3.12, and 3.13.
+Test suite (115 tests) covers store schema/locking/atomicity, shared duration/time parsing/rollover/DST, overflow and labels, state transitions including re-snooze, ID/label lookup and ambiguity messages, bulk cancel/dismiss eligibility/counts/one-lock semantics, confirmation accepted/declined/empty/EOF/`Ctrl+C`/JSON/non-TTY/`--yes`, race handling and lock-not-held-during-prompt, unknown subcommands (including `clear`) through the standard argparse path, rounded-up remaining time, CLI human/JSON contracts, feedback and typo suggestions, watch loop live reload, injecting a fake `SoundPlayer` and testing `CommandSoundPlayer` with fake processes (no real audio), notifier safety, real signal exit, and architecture boundaries. CI runs the same gates on Python 3.11, 3.12, and 3.13.
 
 Manual end-to-end check in a temporary store:
 

@@ -119,13 +119,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_flag(dismiss_parser)
 
-    clear_parser = subparsers.add_parser(
-        "clear",
-        help=argparse.SUPPRESS,
-        description="Not supported; use dismiss --all or cancel --all.",
-    )
-    _add_json_flag(clear_parser)
-
     watch_parser = subparsers.add_parser("watch", help="Watch for due alarms in the foreground.")
     watch_parser.add_argument(
         "--interval",

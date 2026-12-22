@@ -134,11 +134,6 @@ def execute(args: argparse.Namespace, service: AlarmService) -> str | None:
     command: str = args.command
     json_output = bool(args.json_output)
 
-    if command == "clear":
-        raise InvalidAlarmError(
-            "'clear' is not supported; use 'alrm dismiss --all' or 'alrm cancel --all'"
-        )
-
     if command == "set":
         alarm = service.set_alarm(
             str(args.time),

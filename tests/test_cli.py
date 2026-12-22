@@ -382,6 +382,7 @@ def test_given_snooze_when_json_then_uses_clock_and_validates_minutes(
         [
             _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
             _alarm("bbbbbbbb", AlarmStatus.SCHEDULED, datetime(2026, 12, 22, 8, 0, tzinfo=UTC)),
+            _alarm("cccccccc", AlarmStatus.CANCELLED, datetime(2026, 12, 22, 8, 0, tzinfo=UTC)),
         ],
     )
 
@@ -397,7 +398,15 @@ def test_given_snooze_when_json_then_uses_clock_and_validates_minutes(
 
     code = main(["--store", str(state_path), "snooze", "aaaaaaaa", "--json"], clock=_clock())
     captured = capsys.readouterr()
+    assert code == 0
+    alarm = json.loads(captured.out)["alarm"]
+    assert alarm["status"] == "snoozed"
+    assert alarm["next_trigger_at"] == "2026-12-22T10:05:00+00:00"
+
+    code = main(["--store", str(state_path), "snooze", "cccccccc", "--json"], clock=_clock())
+    captured = capsys.readouterr()
     assert code == 1
+    assert captured.err == ""
     assert json.loads(captured.out)["error"]["code"] == "INVALID_ALARM_STATE"
 
     for raw_minutes in ["abc", "0", "-1", "999999999999999999999", "9" * 5000]:

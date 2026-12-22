@@ -10,7 +10,7 @@ from alrm.internal.util import parse_duration
 from alrm.types import Alarm, AlarmStatus
 
 _CANCELLABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING, AlarmStatus.SNOOZED})
-_SNOOZABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING})
+_SNOOZABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.RINGING, AlarmStatus.SNOOZED})
 _DISMISSABLE_STATUSES = frozenset({AlarmStatus.RINGING, AlarmStatus.SNOOZED})
 
 

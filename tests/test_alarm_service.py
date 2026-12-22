@@ -402,6 +402,7 @@ def test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_val
         _alarm("11111111", AlarmStatus.SCHEDULED, datetime(2026, 12, 22, 8, 0, tzinfo=UTC)),
         _alarm("22222222", AlarmStatus.RINGING, datetime(2026, 12, 22, 7, 0, tzinfo=UTC)),
         _alarm("33333333", AlarmStatus.SNOOZED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+        _alarm("44444444", AlarmStatus.CANCELLED, datetime(2026, 12, 22, 7, 0, tzinfo=UTC)),
     ]
 
     default_service, store, _clock = _service(initial, now=now)
@@ -415,13 +416,17 @@ def test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_val
     assert custom.status is AlarmStatus.SNOOZED
     assert custom.next_trigger_at == datetime(2026, 12, 22, 10, 15, tzinfo=UTC)
 
+    resnoozed = default_service.snooze_alarm("33333333", 10)
+    assert resnoozed.status is AlarmStatus.SNOOZED
+    assert resnoozed.next_trigger_at == datetime(2026, 12, 22, 10, 10, tzinfo=UTC)
+
     with pytest.raises(InvalidAlarmStateError):
-        default_service.snooze_alarm("33333333")
+        default_service.snooze_alarm("44444444")
     for invalid_minutes in [0, -1, True]:
         with pytest.raises(InvalidAlarmError):
-            default_service.snooze_alarm("11111111", invalid_minutes)
+            default_service.snooze_alarm("33333333", invalid_minutes)
     with pytest.raises(InvalidAlarmError):
-        default_service.snooze_alarm("11111111", cast(int, 1.5))
+        default_service.snooze_alarm("33333333", cast(int, 1.5))
 
 
 def test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply() -> None:

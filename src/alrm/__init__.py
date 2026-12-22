@@ -17,6 +17,7 @@ from alrm.types import (
     ErrorCode,
     Notifier,
     Sleeper,
+    SoundPlayer,
 )
 
 __version__ = "0.1.0"
@@ -37,6 +38,7 @@ __all__ = [
     "InvalidTimezoneError",
     "Notifier",
     "Sleeper",
+    "SoundPlayer",
     "StorageError",
     "__version__",
     "create_alarm_service",

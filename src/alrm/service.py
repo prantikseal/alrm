@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,7 +18,7 @@ from alrm.internal.util import (
     parse_relative_duration,
     resolve_timezone_name,
 )
-from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock, Notifier, Sleeper
+from alrm.types import Alarm, AlarmStatus, AlarmStore, Clock, Notifier, Sleeper, SoundPlayer
 
 
 class AlarmService:
@@ -29,11 +29,13 @@ class AlarmService:
         clock: Clock | None = None,
         sleeper: Sleeper | None = None,
         notifier: Notifier | None = None,
+        sound: SoundPlayer | None = None,
     ) -> None:
         self._store = store
         self._clock = clock if clock is not None else SystemClock()
         self._sleeper = sleeper if sleeper is not None else SystemSleeper()
         self._notifier = notifier
+        self._sound = sound
 
     def _now_utc(self) -> datetime:
         now = self._clock.now()
@@ -111,19 +113,32 @@ class AlarmService:
         interval: float = 1.0,
         once: bool = False,
         stop_event: threading.Event | None = None,
-    ) -> Iterator[Alarm]:
+    ) -> Generator[Alarm, None, None]:
         if not math.isfinite(interval) or interval <= 0:
             raise InvalidTimeError("interval must be a positive number")
         stop = stop_event if stop_event is not None else threading.Event()
-        while not stop.is_set():
-            due_alarms = self.poll_due_alarms()
-            for alarm in due_alarms:
-                if self._notifier is not None:
-                    self._notifier.notify(alarm)
-                yield alarm
-            if once or stop.is_set():
-                return
-            self._sleeper.sleep(interval)
+        try:
+            while not stop.is_set():
+                due_alarms = self.poll_due_alarms()
+                any_ringing = any(
+                    alarm.status is AlarmStatus.RINGING for alarm in self._store.load_all()
+                )
+                if not once and self._sound is not None:
+                    self._sound.update(any_ringing)
+                for alarm in due_alarms:
+                    if self._notifier is not None:
+                        self._notifier.notify(alarm)
+                    yield alarm
+                if once:
+                    if any_ringing and self._sound is not None:
+                        self._sound.play_once()
+                    return
+                if stop.is_set():
+                    return
+                self._sleeper.sleep(interval)
+        finally:
+            if self._sound is not None:
+                self._sound.close()
 
 
 def create_alarm_service(
@@ -132,10 +147,12 @@ def create_alarm_service(
     clock: Clock | None = None,
     sleeper: Sleeper | None = None,
     notifier: Notifier | None = None,
+    sound: SoundPlayer | None = None,
 ) -> AlarmService:
     return AlarmService(
         JsonAlarmStore(store_path),
         clock=clock,
         sleeper=sleeper,
         notifier=notifier,
+        sound=sound,
     )

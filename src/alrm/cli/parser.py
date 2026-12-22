@@ -77,6 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Send an OS desktop notification when an alarm fires.",
     )
     watch_parser.add_argument(
+        "--sound",
+        dest="sound_path",
+        metavar="PATH",
+        default=None,
+        help="Sound file for the platform player while an alarm is ringing.",
+    )
+    watch_parser.add_argument(
         "--exec",
         dest="exec_command",
         metavar="CMD",

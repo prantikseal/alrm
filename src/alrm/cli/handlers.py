@@ -40,12 +40,13 @@ def run_watch(args: argparse.Namespace, service: AlarmService) -> int:
 
     previous_handler = signal.signal(signal.SIGTERM, handle_sigterm)
     json_output = bool(args.json_output)
+    watch_events = service.watch(
+        interval=interval,
+        once=bool(args.once),
+        stop_event=stop_event,
+    )
     try:
-        for alarm in service.watch(
-            interval=interval,
-            once=bool(args.once),
-            stop_event=stop_event,
-        ):
+        for alarm in watch_events:
             if json_output:
                 print(presenter.watch_event_json(alarm), flush=True)
             else:
@@ -53,6 +54,7 @@ def run_watch(args: argparse.Namespace, service: AlarmService) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        watch_events.close()
         signal.signal(signal.SIGTERM, previous_handler)
     return 0
 

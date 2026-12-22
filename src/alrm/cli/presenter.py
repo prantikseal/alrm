@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from datetime import UTC, timedelta
 from zoneinfo import ZoneInfo
@@ -35,7 +36,7 @@ def format_alarm_line(alarm: Alarm) -> str:
 
 
 def format_duration(delta: timedelta) -> str:
-    total_seconds = int(delta.total_seconds())
+    total_seconds = math.ceil(delta.total_seconds())
     if total_seconds <= 0:
         return "0s"
     days, remainder = divmod(total_seconds, 86400)

@@ -7,12 +7,13 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from alrm.cli import main
+from alrm.cli.presenter import format_duration
 from alrm.internal.store import JsonAlarmStore
 from alrm.service import AlarmService
 from alrm.types import Alarm, AlarmStatus, AlarmStore
@@ -24,6 +25,17 @@ class FakeClock:
 
     def now(self) -> datetime:
         return self.current
+
+
+class SteppedClock:
+    def __init__(self, times: list[datetime]) -> None:
+        self._times = times
+        self._index = 0
+
+    def now(self) -> datetime:
+        value = self._times[min(self._index, len(self._times) - 1)]
+        self._index += 1
+        return value
 
 
 class FakeTTYStdin:
@@ -854,6 +866,33 @@ def test_given_clear_when_run_then_errors_with_bulk_suggestions_and_no_change(
     assert "dismiss --all" in error["message"]
     assert "cancel --all" in error["message"]
     assert state_path.read_bytes() == before
+
+
+def test_given_remaining_fraction_when_formatting_then_rounds_up_to_whole_second(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert format_duration(timedelta(microseconds=1)) == "1s"
+    assert format_duration(timedelta(seconds=1)) == "1s"
+    assert format_duration(timedelta(seconds=1, microseconds=1)) == "2s"
+    assert format_duration(timedelta(seconds=59, microseconds=1)) == "1m"
+    assert format_duration(timedelta(0)) == "0s"
+
+    state_path = tmp_path / "alarms.json"
+    start = datetime(2026, 12, 22, 10, 0, 0, tzinfo=UTC)
+    clock = SteppedClock([start, start + timedelta(milliseconds=1)])
+
+    code = main(
+        ["--store", str(state_path), "set", "1s", "--tz", "UTC"],
+        clock=clock,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[1] == "Rings in 1s. alrm watch must be running to hear it."
+    assert "Rings in 0s" not in captured.out
 
 
 def test_given_env_store_and_store_flag_when_setting_then_precedence_applies(

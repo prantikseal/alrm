@@ -2,7 +2,7 @@
 
 This lightweight matrix links product requirements (`docs/prd.md`), feature specifications (`docs/specs/`), architecture decisions (`docs/adr/`), implementation modules, automated tests, and PRs. It is updated in every PR that adds or changes a requirement, spec, module, or test.
 
-## Requirement Matrix (PR 5 Updated)
+## Requirement Matrix (Final Sign-off — PR 6)
 
 | Req ID | Feature Spec | ADRs | Implementation Module(s) | Automated Test(s) | Target PR | Status |
 |---|---|---|---|---|---|---|
@@ -11,7 +11,7 @@ This lightweight matrix links product requirements (`docs/prd.md`), feature spec
 | `FR-3` (`cancel`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-002` | PR 2 foundation; PR 3: `internal/reader.py` (`resolve_alarm`), `internal/writer.py` (`cancel_alarm`), `service.py` (`AlarmService.cancel_alarm`); PR 4: `cli/handlers.py` (`cancel` branch) | PR 3: `tests/test_alarm_service.py` (ID prefix + cancel tests); PR 4: `tests/test_cli.py::test_given_cancel_when_json_then_success_and_id_errors`, `test_given_domain_error_when_human_then_prints_stderr_only` | PR 2, PR 3, PR 4 | Implemented |
 | `FR-4` (`snooze`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001`, `ADR-003` | PR 2 foundation; PR 3: `internal/writer.py` (`snooze_alarm`), `service.py` (`AlarmService.snooze_alarm`); PR 4: `cli/handlers.py` (`_parse_minutes`, `snooze` branch) | PR 3: `tests/test_alarm_service.py::test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_validates`; PR 4: `tests/test_cli.py::test_given_snooze_when_json_then_uses_clock_and_validates_minutes` | PR 2, PR 3, PR 4 | Implemented |
 | `FR-5` (`dismiss`) | `SPEC-001`, `SPEC-002` (approved) | `ADR-001` | PR 2 foundation; PR 3: `internal/writer.py` (`dismiss_alarm`), `service.py` (`AlarmService.dismiss_alarm`); PR 4: `cli/handlers.py` (`dismiss` branch) | PR 3: `tests/test_alarm_service.py::test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply`; PR 4: `tests/test_cli.py::test_given_dismiss_when_json_then_state_rules_apply` | PR 2, PR 3, PR 4 | Implemented |
-| `FR-6` (`watch`) | `SPEC-001`, `SPEC-002`, `SPEC-003` (approved) | `ADR-001`, `ADR-002`, `ADR-003`, `ADR-004` | PR 2 foundation; PR 3: `internal/reader.py` (`find_due_alarms`), `internal/writer.py` (`mark_due_alarms_ringing`), `service.py` (`AlarmService.poll_due_alarms`); PR 5: `service.py` (`AlarmService.watch`, extended `__init__`/`create_alarm_service`), `cli/notifier.py` (`AlertNotifier`, `build_os_notify_argv`, `parse_exec_command`), `cli/parser.py`, `cli/handlers.py` (`run_watch`), `cli/__init__.py`, `cli/presenter.py` (`watch_event_json`) | PR 3: `tests/test_alarm_service.py` (due polling/no-save/lock tests); PR 5: `tests/test_watch.py` (`test_given_due_alarm_when_cli_watch_once_json_then_emits_jsonl_and_persists_ringing`, `test_given_external_cancel_during_sleep_when_watching_then_state_reload_prevents_firing`, `test_given_watch_signals_when_real_process_runs_then_exits_zero_with_valid_state`) | PR 2, PR 3, PR 5 | In progress |
+| `FR-6` (`watch`) | `SPEC-001`, `SPEC-002`, `SPEC-003` (approved) | `ADR-001`, `ADR-002`, `ADR-003`, `ADR-004` | PR 2 foundation; PR 3: `internal/reader.py` (`find_due_alarms`), `internal/writer.py` (`mark_due_alarms_ringing`), `service.py` (`AlarmService.poll_due_alarms`); PR 5: `service.py` (`AlarmService.watch`, extended `__init__`/`create_alarm_service`), `cli/notifier.py` (`AlertNotifier`, `build_os_notify_argv`, `parse_exec_command`), `cli/parser.py`, `cli/handlers.py` (`run_watch`), `cli/__init__.py`, `cli/presenter.py` (`watch_event_json`) | PR 3: `tests/test_alarm_service.py` (due polling/no-save/lock tests); PR 5: `tests/test_watch.py` (`test_given_due_alarm_when_cli_watch_once_json_then_emits_jsonl_and_persists_ringing`, `test_given_external_cancel_during_sleep_when_watching_then_state_reload_prevents_firing`, `test_given_watch_signals_when_real_process_runs_then_exits_zero_with_valid_state`) | PR 2, PR 3, PR 5 | Implemented |
 
 ## PR 2 (`SPEC-001`) Acceptance Coverage
 
@@ -94,6 +94,7 @@ This lightweight matrix links product requirements (`docs/prd.md`), feature spec
 ## Notes
 
 - `SPEC-001` was approved on 2026-12-22 and implemented in PR 2; `SPEC-002` was approved on 2026-12-22 and implemented across PR 3 (service core) and PR 4 (CLI); `SPEC-003` was approved on 2026-12-22 and implemented in PR 5 (watch, notifier, signals).
-- PR 6 performs final README/license documentation and final traceability sign-off, marking remaining entries implemented after merge.
+- **Final sign-off (PR 6, 2026-12-22):** `FR-1`–`FR-6` are implemented and verified against all acceptance criteria. The suite has 75 passing tests, including `tests/test_architecture.py`, on Python 3.11, 3.12, and 3.13. PRs #1–#5 are merged; PR 6 adds README, MIT license, and this final traceability sign-off.
+- Delivery history: PR #1 engineering foundation (`d7136b1`), PR #2 domain/store (`b0d1af0`), PR #3 scheduling service (`5f57046`), PR #4 CLI (`3d0e2e6`), PR #5 watch/notifications (`1093ece`), PR #6 docs/release.
 - Acceptance-criterion-level links live inside each `SPEC-NNN` traceability section; this file stays concise.
 - A requirement without an implementation path or test mapping is incomplete and blocks PR approval (quality gate G7).

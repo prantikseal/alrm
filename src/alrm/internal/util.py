@@ -4,21 +4,35 @@ import os
 import re
 import secrets
 import time as time_module
+import unicodedata
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from datetime import time as datetime_time
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from alrm.errors import InvalidTimeError, InvalidTimezoneError
+from alrm.errors import InvalidAlarmError, InvalidTimeError, InvalidTimezoneError
 
 _ABSOLUTE_TIME_PATTERN = re.compile(
     r"^(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?::(?P<second>[0-9]{2}))?$"
 )
-_RELATIVE_DURATION_PATTERN = re.compile(
-    r"^\+(?:(?P<hours>[0-9]+)h)?(?:(?P<minutes>[0-9]+)m)?(?:(?P<seconds>[0-9]+)s)?$"
+_DURATION_PATTERN = re.compile(
+    r"^\+?(?:(?P<hours>[0-9]+)h)?(?:(?P<minutes>[0-9]+)m)?(?:(?P<seconds>[0-9]+)s)?$"
 )
-_TIMEZONE_PARTS = ("hours", "minutes", "seconds")
+_DURATION_PARTS = ("hours", "minutes", "seconds")
+
+
+class _DurationOverflowError(InvalidTimeError):
+    pass
+
+
+def validate_label(label: str | None) -> None:
+    if label is None:
+        return
+    if not label.strip():
+        raise InvalidAlarmError("alarm label must not be blank")
+    if any(unicodedata.category(character) == "Cc" for character in label):
+        raise InvalidAlarmError("alarm label must not contain newlines or control characters")
 
 
 def parse_absolute_time(text: str) -> datetime_time:
@@ -33,20 +47,37 @@ def parse_absolute_time(text: str) -> datetime_time:
     return datetime_time(hour, minute, second)
 
 
-def parse_relative_duration(text: str) -> timedelta:
-    match = _RELATIVE_DURATION_PATTERN.fullmatch(text)
-    if match is None or all(match.group(part) is None for part in _TIMEZONE_PARTS):
+def parse_duration(text: str) -> timedelta:
+    match = _DURATION_PATTERN.fullmatch(text)
+    if match is None or all(match.group(part) is None for part in _DURATION_PARTS):
         raise InvalidTimeError(
-            f"invalid relative duration: {text!r}; expected forms like +1h30m, +15m, +45s"
+            f"invalid duration: {text!r}; expected forms like 2m, 1h30m, +2m, +1h30m, +45s"
         )
-    duration = timedelta(
-        hours=int(match.group("hours") or 0),
-        minutes=int(match.group("minutes") or 0),
-        seconds=int(match.group("seconds") or 0),
-    )
+    try:
+        duration = timedelta(
+            hours=int(match.group("hours") or 0),
+            minutes=int(match.group("minutes") or 0),
+            seconds=int(match.group("seconds") or 0),
+        )
+    except (OverflowError, ValueError) as error:
+        raise _DurationOverflowError("duration is too large") from error
     if duration <= timedelta(0):
-        raise InvalidTimeError("relative duration must be greater than zero")
+        raise InvalidTimeError("duration must be greater than zero")
     return duration
+
+
+def parse_set_time(text: str) -> timedelta | datetime_time:
+    try:
+        if _DURATION_PATTERN.fullmatch(text) is not None:
+            return parse_duration(text)
+        return parse_absolute_time(text)
+    except _DurationOverflowError:
+        raise
+    except InvalidTimeError as error:
+        raise InvalidTimeError(
+            f"invalid time: {text!r}; expected a clock time like 07:00 (HH:MM) or "
+            "07:00:30 (HH:MM:SS), or a duration like 2m, 1h30m, +2m, +1h30m"
+        ) from error
 
 
 def _valid_timezone_name(name: str) -> bool:

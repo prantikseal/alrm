@@ -1,7 +1,31 @@
 from __future__ import annotations
 
 import argparse
+import difflib
+import re
+import sys
 from pathlib import Path
+from typing import NoReturn
+
+_COMMANDS = ("set", "list", "cancel", "snooze", "dismiss", "watch")
+_INVALID_CHOICE_PATTERN = re.compile(r"invalid choice: '([^']+)'")
+
+
+def _suggest_command(message: str) -> str | None:
+    match = _INVALID_CHOICE_PATTERN.search(message)
+    if match is None:
+        return None
+    matches = difflib.get_close_matches(match.group(1), _COMMANDS, n=1, cutoff=0.6)
+    return matches[0] if matches else None
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        suggestion = _suggest_command(message)
+        if suggestion is None:
+            super().error(message)
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\nDid you mean '{suggestion}'?\n")
 
 
 def _add_json_flag(parser: argparse.ArgumentParser) -> None:
@@ -14,7 +38,7 @@ def _add_json_flag(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="alrm",
         description="A dependency-free terminal alarm clock.",
     )
@@ -46,12 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_flag(list_parser)
 
+    target_help = "Alarm ID/unique prefix, or exact label (case-insensitive, active alarms)."
     cancel_parser = subparsers.add_parser("cancel", help="Cancel an alarm.")
-    cancel_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    cancel_parser.add_argument("id", metavar="TARGET", help=target_help)
     _add_json_flag(cancel_parser)
 
     snooze_parser = subparsers.add_parser("snooze", help="Snooze an alarm.")
-    snooze_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    snooze_parser.add_argument("id", metavar="TARGET", help=target_help)
     snooze_parser.add_argument(
         "--minutes",
         metavar="N",
@@ -61,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(snooze_parser)
 
     dismiss_parser = subparsers.add_parser("dismiss", help="Dismiss an alarm.")
-    dismiss_parser.add_argument("id", metavar="ID", help="Alarm ID or unique prefix.")
+    dismiss_parser.add_argument("id", metavar="TARGET", help=target_help)
     _add_json_flag(dismiss_parser)
 
     watch_parser = subparsers.add_parser("watch", help="Watch for due alarms in the foreground.")
@@ -75,6 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--notify",
         action="store_true",
         help="Send an OS desktop notification when an alarm fires.",
+    )
+    watch_parser.add_argument(
+        "--sound",
+        dest="sound_path",
+        metavar="PATH",
+        default=None,
+        help="Sound file for the platform player while an alarm is ringing.",
     )
     watch_parser.add_argument(
         "--exec",

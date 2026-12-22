@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alrm.errors import InvalidAlarmError, StorageError
+from alrm.internal.util import validate_label
 from alrm.types import Alarm, AlarmStatus
 
 _ALARM_ID_PATTERN = re.compile(r"^[0-9a-f]{8}$")
@@ -26,8 +27,9 @@ _ROOT_KEYS = frozenset({"version", "alarms"})
 def _validate_alarm(alarm: Alarm) -> Alarm:
     if not isinstance(alarm.id, str) or _ALARM_ID_PATTERN.fullmatch(alarm.id) is None:
         raise InvalidAlarmError(f"alarm id must be 8 lowercase hex characters: {alarm.id!r}")
-    if alarm.label is not None and (not isinstance(alarm.label, str) or not alarm.label.strip()):
+    if alarm.label is not None and not isinstance(alarm.label, str):
         raise InvalidAlarmError("alarm label must be None or contain non-whitespace text")
+    validate_label(alarm.label)
     if not isinstance(alarm.timezone, str) or not alarm.timezone:
         raise InvalidAlarmError("alarm timezone must be a valid IANA name")
     try:

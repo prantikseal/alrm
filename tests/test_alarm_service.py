@@ -23,7 +23,7 @@ from alrm.internal.store import InMemoryAlarmStore
 from alrm.internal.util import (
     local_timezone_name,
     parse_absolute_time,
-    parse_relative_duration,
+    parse_duration,
     resolve_timezone_name,
 )
 from alrm.types import AlarmStore
@@ -105,15 +105,76 @@ def test_given_absolute_time_when_parsing_then_valid_forms_parse_and_invalid_rai
             parse_absolute_time(invalid)
 
 
-def test_given_relative_duration_when_parsing_then_valid_forms_parse_and_invalid_raise() -> None:
-    assert parse_relative_duration("+15m") == timedelta(minutes=15)
-    assert parse_relative_duration("+1h30m") == timedelta(hours=1, minutes=30)
-    assert parse_relative_duration("+45s") == timedelta(seconds=45)
-    assert parse_relative_duration("+1h5s") == timedelta(hours=1, seconds=5)
+def test_given_duration_when_parsing_then_bare_and_plus_forms_parse_and_invalid_raise() -> None:
+    assert parse_duration("+15m") == timedelta(minutes=15)
+    assert parse_duration("+1h30m") == timedelta(hours=1, minutes=30)
+    assert parse_duration("+45s") == timedelta(seconds=45)
+    assert parse_duration("+1h5s") == timedelta(hours=1, seconds=5)
+    assert parse_duration("2m") == timedelta(minutes=2)
+    assert parse_duration("1h30m") == timedelta(hours=1, minutes=30)
 
-    for invalid in ["+", "+0m", "+0h0s", "+1d", "+30m1h", "15m", "-1m", "+-1m", ""]:
+    for invalid in ["", "+", "0m", "+0m", "+0h0s", "1d", "+1d", "30m1h", "+30m1h", "-1m", "+-1m"]:
         with pytest.raises(InvalidTimeError):
-            parse_relative_duration(invalid)
+            parse_duration(invalid)
+
+
+def test_given_huge_duration_when_setting_then_invalid_time_error_without_saving() -> None:
+    inner = InMemoryAlarmStore()
+    tracking = TrackingStore(inner)
+    service = AlarmService(tracking, clock=FakeClock(datetime(2026, 12, 22, 10, 36, tzinfo=UTC)))
+
+    for huge in ["999999999999999999999h", "100000000h", "9" * 5000 + "s"]:
+        with pytest.raises(InvalidTimeError) as error_info:
+            service.set_alarm(huge, timezone_name="UTC")
+        assert "too large" in error_info.value.message
+
+    assert inner.load_all() == []
+    assert tracking.save_calls == 0
+
+
+def test_given_huge_minutes_when_snoozing_then_invalid_alarm_error_and_state_unchanged() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    initial = [_alarm("11111111", AlarmStatus.SCHEDULED)]
+    service, store, _clock = _service(initial, now=now)
+
+    for huge in [10**20, 10**10]:
+        with pytest.raises(InvalidAlarmError) as error_info:
+            service.snooze_alarm("11111111", huge)
+        assert "too large" in error_info.value.message
+
+    assert store.load_all() == initial
+
+
+def test_given_bare_and_plus_durations_when_setting_then_triggers_are_equivalent() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    bare_service, _store, _clock = _service(now=now)
+    plus_service, _store, _clock = _service(now=now)
+
+    bare_minutes = bare_service.set_alarm("2m", timezone_name="UTC")
+    plus_minutes = plus_service.set_alarm("+2m", timezone_name="UTC")
+    bare_hours = bare_service.set_alarm("1h30m", timezone_name="UTC")
+    plus_hours = plus_service.set_alarm("+1h30m", timezone_name="UTC")
+
+    assert bare_minutes.next_trigger_at == plus_minutes.next_trigger_at
+    assert bare_minutes.next_trigger_at == datetime(2026, 12, 22, 10, 2, tzinfo=UTC)
+    assert bare_hours.next_trigger_at == plus_hours.next_trigger_at
+    assert bare_hours.next_trigger_at == datetime(2026, 12, 22, 11, 30, tzinfo=UTC)
+
+
+def test_given_invalid_set_time_when_setting_then_message_shows_clock_and_duration_examples() -> (
+    None
+):
+    service, _store, _clock = _service()
+
+    for invalid in ["banana", "7:5", "25:00", "0m"]:
+        with pytest.raises(InvalidTimeError) as error_info:
+            service.set_alarm(invalid, timezone_name="UTC")
+        message = error_info.value.message
+        assert "07:00" in message
+        assert "2m" in message
+        assert "1h30m" in message
+        assert "+2m" in message
+        assert "+1h30m" in message
 
 
 def test_given_timezone_inputs_when_resolving_then_env_explicit_and_invalid_are_handled(
@@ -200,6 +261,20 @@ def test_given_invalid_set_inputs_when_setting_then_typed_errors_raise_without_s
     assert tracking.save_calls == 0
 
 
+def test_given_control_characters_in_label_when_setting_then_invalid_alarm_without_saving() -> None:
+    inner = InMemoryAlarmStore()
+    tracking = TrackingStore(inner)
+    service = AlarmService(tracking, clock=FakeClock(datetime(2026, 12, 22, 10, 36, tzinfo=UTC)))
+
+    for invalid_label in ["Bad\nlabel", "Bad\rlabel", "Bad\tlabel", "\x1b[31mred"]:
+        with pytest.raises(InvalidAlarmError) as error_info:
+            service.set_alarm("+1m", label=invalid_label, timezone_name="UTC")
+        assert "control characters" in error_info.value.message
+
+    assert inner.load_all() == []
+    assert tracking.save_calls == 0
+
+
 def test_given_mixed_statuses_when_listing_then_filters_sorts_and_includes_all() -> None:
     early = datetime(2026, 12, 23, 0, 30, tzinfo=UTC)
     initial = [
@@ -249,6 +324,69 @@ def test_given_id_prefixes_when_getting_alarm_then_resolves_or_raises_specific_e
         service.get_alarm("   ")
 
 
+def test_given_exact_label_when_resolving_then_case_insensitive_active_only_and_id_wins() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("aaaaaaaa", AlarmStatus.SCHEDULED, trigger, "Standup"),
+        _alarm("bbbbbbbb", AlarmStatus.CANCELLED, trigger, "Standup"),
+        _alarm("cccccccc", AlarmStatus.SCHEDULED, trigger, "aaaa"),
+    ]
+    service, _store, _clock = _service(initial)
+
+    assert service.get_alarm("standup").id == "aaaaaaaa"
+    assert service.get_alarm("aaaa").id == "aaaaaaaa"
+
+    cancelled = service.cancel_alarm("STANDUP")
+    assert cancelled.id == "aaaaaaaa"
+    assert cancelled.status is AlarmStatus.CANCELLED
+    with pytest.raises(AlarmNotFoundError):
+        service.get_alarm("standup")
+
+
+def test_given_ambiguous_identifier_when_resolving_then_message_lists_ids_and_labels() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("abcdef01", AlarmStatus.SCHEDULED, trigger, "First"),
+        _alarm("abcdef02", AlarmStatus.SCHEDULED, trigger, "Second"),
+        _alarm("11111111", AlarmStatus.SCHEDULED, trigger, "Dup"),
+        _alarm("22222222", AlarmStatus.SCHEDULED, trigger, "dup"),
+        _alarm("33333333", AlarmStatus.CANCELLED, trigger, "dup"),
+    ]
+    service, _store, _clock = _service(initial)
+
+    with pytest.raises(AmbiguousAlarmIdError) as id_error:
+        service.get_alarm("abcdef")
+    id_message = id_error.value.message
+    assert "abcdef01 (First)" in id_message
+    assert "abcdef02 (Second)" in id_message
+
+    with pytest.raises(AmbiguousAlarmIdError) as label_error:
+        service.get_alarm("DUP")
+    label_message = label_error.value.message
+    assert "11111111 (Dup)" in label_message
+    assert "22222222 (dup)" in label_message
+    assert "33333333" not in label_message
+
+
+def test_given_labels_when_mutating_then_resolves_case_insensitively_for_actions() -> None:
+    trigger = datetime(2026, 12, 23, 1, 0, tzinfo=UTC)
+    initial = [
+        _alarm("11111111", AlarmStatus.SCHEDULED, trigger, "Cancel Me"),
+        _alarm("22222222", AlarmStatus.SCHEDULED, trigger, "Snooze Me"),
+        _alarm("33333333", AlarmStatus.RINGING, trigger, "Dismiss Me"),
+        _alarm("44444444", AlarmStatus.CANCELLED, trigger, "Old"),
+    ]
+    service, _store, _clock = _service(initial, now=datetime(2026, 12, 22, 10, 0, tzinfo=UTC))
+
+    assert service.cancel_alarm("cancel me").id == "11111111"
+    snoozed = service.snooze_alarm("snooze me", 2)
+    assert snoozed.id == "22222222"
+    assert snoozed.status is AlarmStatus.SNOOZED
+    assert service.dismiss_alarm("DISMISS ME").id == "33333333"
+    with pytest.raises(AlarmNotFoundError):
+        service.cancel_alarm("old")
+
+
 def test_given_alarms_when_cancelling_then_state_rules_and_persistence_apply() -> None:
     initial = [
         _alarm("11111111", AlarmStatus.SCHEDULED),
@@ -278,6 +416,7 @@ def test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_val
         _alarm("11111111", AlarmStatus.SCHEDULED, datetime(2026, 12, 22, 8, 0, tzinfo=UTC)),
         _alarm("22222222", AlarmStatus.RINGING, datetime(2026, 12, 22, 7, 0, tzinfo=UTC)),
         _alarm("33333333", AlarmStatus.SNOOZED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+        _alarm("44444444", AlarmStatus.CANCELLED, datetime(2026, 12, 22, 7, 0, tzinfo=UTC)),
     ]
 
     default_service, store, _clock = _service(initial, now=now)
@@ -291,13 +430,17 @@ def test_given_snoozable_alarms_when_snoozing_then_uses_now_plus_minutes_and_val
     assert custom.status is AlarmStatus.SNOOZED
     assert custom.next_trigger_at == datetime(2026, 12, 22, 10, 15, tzinfo=UTC)
 
+    resnoozed = default_service.snooze_alarm("33333333", 10)
+    assert resnoozed.status is AlarmStatus.SNOOZED
+    assert resnoozed.next_trigger_at == datetime(2026, 12, 22, 10, 10, tzinfo=UTC)
+
     with pytest.raises(InvalidAlarmStateError):
-        default_service.snooze_alarm("33333333")
+        default_service.snooze_alarm("44444444")
     for invalid_minutes in [0, -1, True]:
         with pytest.raises(InvalidAlarmError):
-            default_service.snooze_alarm("11111111", invalid_minutes)
+            default_service.snooze_alarm("33333333", invalid_minutes)
     with pytest.raises(InvalidAlarmError):
-        default_service.snooze_alarm("11111111", cast(int, 1.5))
+        default_service.snooze_alarm("33333333", cast(int, 1.5))
 
 
 def test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply() -> None:
@@ -385,6 +528,16 @@ def test_given_naive_clock_when_calling_service_then_invalid_time_error_is_raise
         service.set_alarm("07:00", timezone_name="UTC")
     with pytest.raises(InvalidTimeError):
         service.poll_due_alarms()
+
+
+def test_given_alarm_when_asking_time_remaining_then_uses_injected_clock_and_clamps() -> None:
+    now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    service, _store, _clock = _service(now=now)
+    future = _alarm("aaaaaaaa", trigger=datetime(2026, 12, 22, 11, 30, tzinfo=UTC))
+    past = _alarm("bbbbbbbb", trigger=datetime(2026, 12, 22, 9, 0, tzinfo=UTC))
+
+    assert service.time_remaining(future) == timedelta(hours=1, minutes=30)
+    assert service.time_remaining(past) == timedelta(0)
 
 
 def test_given_explicit_store_path_when_creating_service_then_json_state_persists(

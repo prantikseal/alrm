@@ -26,7 +26,7 @@ It also includes a one-line correction to `docs/architecture.md` clarifying that
 
 - `Alarm` is a frozen dataclass with exactly these fields:
   - `id: str` — 8 lowercase hexadecimal characters (`^[0-9a-f]{8}$`).
-  - `label: str | None` — `None` or a string containing at least one non-whitespace character; text is stored verbatim (no trimming).
+  - `label: str | None` — `None` or a string containing at least one non-whitespace character and no newlines or control characters (`unicodedata` category `Cc`, including `\n`, `\r`, `\t`); text is stored verbatim (no trimming).
   - `timezone: str` — valid IANA timezone name (for example `Asia/Kolkata` or `UTC`), resolvable by `zoneinfo.ZoneInfo`.
   - `status: AlarmStatus`.
   - `next_trigger_at: datetime` — timezone-aware datetime. Stores normalize it to UTC on save and return UTC-normalized values on load.
@@ -82,13 +82,13 @@ It also includes a one-line correction to `docs/architecture.md` clarifying that
 - **AC-001.4:** Given an empty `InMemoryAlarmStore`, when `load_all()` is called, then it returns `[]` and repeated calls return distinct list objects.
 - **AC-001.5:** Given valid alarms, when saved and loaded through either store, then the loaded alarms equal the canonical (UTC-normalized) saved alarms and mutating the returned list does not change the store.
 - **AC-001.6:** Given an alarm whose `next_trigger_at` has a non-UTC offset (for example `+05:30`), when saved and loaded, then the loaded value represents the same instant in UTC (`tzinfo` offset zero).
-- **AC-001.7:** Given an alarm with an invalid ID format, a blank/whitespace-only label, an invalid IANA timezone, a naive `next_trigger_at`, or a non-`AlarmStatus` status, when passed to `save_all` or the `InMemoryAlarmStore` constructor, then `InvalidAlarmError` is raised and any previously stored state is unchanged.
+- **AC-001.7:** Given an alarm with an invalid ID format, a blank/whitespace-only label, a label containing a newline or control character, an invalid IANA timezone, a naive `next_trigger_at`, or a non-`AlarmStatus` status, when passed to `save_all` or the `InMemoryAlarmStore` constructor, then `InvalidAlarmError` is raised and any previously stored state is unchanged.
 - **AC-001.8:** Given a collection with duplicate alarm IDs, when passed to `save_all` or the `InMemoryAlarmStore` constructor, then `InvalidAlarmError` is raised and existing state is unchanged.
 - **AC-001.9:** Given a held `InMemoryAlarmStore.lock()`, when another thread attempts to acquire the store lock, then it blocks until release; given a held `JsonAlarmStore.lock()`, then `<state>.lock` exists and a competing non-blocking `flock` from another process fails until release, after which it succeeds.
 - **AC-001.10:** Given a `JsonAlarmStore` whose state file does not exist, when `load_all()` is called, then it returns `[]` and does not create the state file or its parent directory.
 - **AC-001.11:** Given valid alarms, when `save_all()` succeeds, then parent directories are created if needed, the file is valid UTF-8 JSON matching §5.3, and no temporary files remain in the directory.
 - **AC-001.12:** Given a persisted file written by one `JsonAlarmStore` instance, when loaded by a new instance pointed at the same path, then all alarms and statuses are preserved and `next_trigger_at` values are UTC ISO 8601 instants.
-- **AC-001.13:** Given state file content that is invalid JSON, non-object root, missing or extra keys, `version` other than integer `1`, `alarms` not a list, a malformed record, unknown status, invalid timezone, naive timestamp, or duplicate IDs, when `load_all()` is called, then `StorageError` is raised and the file is not modified.
+- **AC-001.13:** Given state file content that is invalid JSON, non-object root, missing or extra keys, `version` other than integer `1`, `alarms` not a list, a malformed record, a label containing newline/control characters, unknown status, invalid timezone, naive timestamp, or duplicate IDs, when `load_all()` is called, then `StorageError` is raised and the file is not modified.
 - **AC-001.14:** Given an invalid alarm collection passed to `JsonAlarmStore.save_all`, then `InvalidAlarmError` is raised before the state file is created or modified; given an I/O failure during directory creation, temporary write, or replace, then `StorageError` is raised, any previous file remains intact, and temporary files are cleaned up.
 - **AC-001.15:** Given no explicit path and `ALRM_STATE_FILE` unset/empty, `JsonAlarmStore().path` is `Path.home() / ".local" / "state" / "alrm" / "alarms.json"`; given a non-empty `ALRM_STATE_FILE`, that expanded path is used; given an explicit `path` argument, it overrides the environment variable.
 - **AC-001.16:** Given lock acquisition fails (for example uncreatable/unwritable lock path), when `lock()` is entered, then `StorageError` is raised rather than leaking `OSError`.
@@ -190,7 +190,7 @@ All concrete classes are direct subclasses of `AppError`. `AppError` is not inst
 - File encoding is UTF-8; the top-level value is an object with exact keys `version` and `alarms` (no extra keys).
 - `version` is the integer `1` (booleans are rejected).
 - `alarms` is a JSON array (possibly empty); each element is an object with exact keys `id`, `label`, `timezone`, `status`, `next_trigger_at` (no extra keys).
-- `label` is `null` or a string with at least one non-whitespace character.
+- `label` is `null` or a string with at least one non-whitespace character and no newline/control characters (same `Cc` rule as §2.1).
 - `status` is one of the lowercase `AlarmStatus` values from §2.1.
 - `timezone` is a valid IANA name.
 - `next_trigger_at` is an ISO 8601 string with an explicit timezone offset (for example `+00:00`, `Z`, or `+05:30`); loads accept any valid aware offset and normalize to UTC; saves always write a UTC ISO 8601 string with `+00:00` (fractional seconds permitted if present in the value).
@@ -212,7 +212,7 @@ All concrete classes are direct subclasses of `AppError`. `AppError` is not inst
 ## 6. State Transitions and Invariants
 
 - The store does **not** enforce alarm state-machine transitions; those belong to the service/writer in PR 3/4. It persists and returns any valid `AlarmStatus`, including terminal states.
-- DTO invariants enforced by store validation: ID format, label non-blank when present, valid IANA timezone, `AlarmStatus` instance, timezone-aware `next_trigger_at`; duplicate IDs rejected per collection.
+- DTO invariants enforced by store validation: ID format, label non-blank and free of newline/control characters when present, valid IANA timezone, `AlarmStatus` instance, timezone-aware `next_trigger_at`; duplicate IDs rejected per collection.
 - Canonicalization invariant: persisted/served `next_trigger_at` values are UTC-normalized; fractional seconds and any source offset are preserved as the same instant.
 - Immutability invariant: `Alarm` is frozen; store returns fresh lists; modifying a returned list never mutates stored state.
 - Persistence invariants: file content is always a complete version-1 JSON document or absent; corrupt/unsupported content is never overwritten silently; lock file is distinct from the state file and stable across atomic replacement; no temporary files remain after success or failure.
@@ -234,7 +234,7 @@ All concrete classes are direct subclasses of `AppError`. `AppError` is not inst
 | Duplicate IDs in file | `StorageError`. |
 | Duplicate IDs passed to `save_all`/constructor | `InvalidAlarmError`; existing store/file unchanged. |
 | ID not 8 lowercase hex characters | `InvalidAlarmError` on write; `StorageError` on load. |
-| Label empty/whitespace-only | `InvalidAlarmError` on write; `StorageError` on load. |
+| Label empty/whitespace-only or containing newline/control characters | `InvalidAlarmError` on write; `StorageError` on load. |
 | Non-UTC aware timestamp on write | Accepted; persisted and returned as the same UTC instant. |
 | State path parent missing on `save_all`/`lock` | Created (`parents=True, exist_ok=True`); permission failure → `StorageError`. |
 | Unwritable directory / replace failure | `StorageError`; previous file intact; temp cleaned up. |

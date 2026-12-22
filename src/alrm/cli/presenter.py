@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from datetime import UTC, timedelta
 from zoneinfo import ZoneInfo
@@ -35,7 +36,7 @@ def format_alarm_line(alarm: Alarm) -> str:
 
 
 def format_duration(delta: timedelta) -> str:
-    total_seconds = int(delta.total_seconds())
+    total_seconds = math.ceil(delta.total_seconds())
     if total_seconds <= 0:
         return "0s"
     days, remainder = divmod(total_seconds, 86400)
@@ -55,6 +56,16 @@ def format_duration(delta: timedelta) -> str:
 
 def format_set_feedback(remaining: timedelta) -> str:
     return f"Rings in {format_duration(remaining)}. alrm watch must be running to hear it."
+
+
+def format_bulk_result(action: str, count: int) -> str:
+    verb = "Dismissed" if action == "dismiss" else "Cancelled"
+    noun = "alarm" if count == 1 else "alarms"
+    return f"{verb} {count} {noun}."
+
+
+def bulk_result_json(action: str, count: int) -> str:
+    return json.dumps({"action": action, "count": count}, ensure_ascii=False)
 
 
 def format_watch_header(alarms: Sequence[Alarm]) -> str:

@@ -45,5 +45,6 @@ def main(
         else:
             print(f"error: {error.message}", file=sys.stderr)
         return error.exit_code
-    print(output)
+    if output is not None:
+        print(output)
     return 0

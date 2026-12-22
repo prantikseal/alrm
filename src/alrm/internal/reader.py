@@ -8,6 +8,8 @@ from alrm.types import Alarm, AlarmStatus
 
 ACTIVE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.SNOOZED, AlarmStatus.RINGING})
 DUE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.SNOOZED})
+CANCELLABLE_STATUSES = frozenset({AlarmStatus.SCHEDULED, AlarmStatus.SNOOZED, AlarmStatus.RINGING})
+DISMISSABLE_STATUSES = frozenset({AlarmStatus.RINGING, AlarmStatus.SNOOZED})
 
 
 def _sort_key(alarm: Alarm) -> tuple[datetime, str]:
@@ -17,6 +19,14 @@ def _sort_key(alarm: Alarm) -> tuple[datetime, str]:
 def list_alarms(alarms: Sequence[Alarm], *, include_all: bool = False) -> list[Alarm]:
     selected = [alarm for alarm in alarms if include_all or alarm.status in ACTIVE_STATUSES]
     return sorted(selected, key=_sort_key)
+
+
+def cancellable_alarms(alarms: Sequence[Alarm]) -> list[Alarm]:
+    return [alarm for alarm in alarms if alarm.status in CANCELLABLE_STATUSES]
+
+
+def dismissable_alarms(alarms: Sequence[Alarm]) -> list[Alarm]:
+    return [alarm for alarm in alarms if alarm.status in DISMISSABLE_STATUSES]
 
 
 def _describe_matches(matches: Sequence[Alarm]) -> str:

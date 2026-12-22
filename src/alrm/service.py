@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -100,6 +100,26 @@ class AlarmService:
             alarms, updated = writer.dismiss_alarm(self._store.load_all(), alarm_id)
             self._store.save_all(alarms)
         return updated
+
+    def dismissable_alarm_ids(self) -> list[str]:
+        return [alarm.id for alarm in reader.dismissable_alarms(self._store.load_all())]
+
+    def cancellable_alarm_ids(self) -> list[str]:
+        return [alarm.id for alarm in reader.cancellable_alarms(self._store.load_all())]
+
+    def dismiss_alarms(self, alarm_ids: Sequence[str]) -> int:
+        with self._store.lock():
+            alarms, count = writer.dismiss_alarms(self._store.load_all(), alarm_ids)
+            if count:
+                self._store.save_all(alarms)
+        return count
+
+    def cancel_alarms(self, alarm_ids: Sequence[str]) -> int:
+        with self._store.lock():
+            alarms, count = writer.cancel_alarms(self._store.load_all(), alarm_ids)
+            if count:
+                self._store.save_all(alarms)
+        return count
 
     def poll_due_alarms(self) -> list[Alarm]:
         now_utc = self._now_utc()

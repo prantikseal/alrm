@@ -46,12 +46,14 @@ class TrackingStore:
     def __init__(self, inner: AlarmStore) -> None:
         self.inner = inner
         self.lock_depth = 0
+        self.lock_entries = 0
         self.save_calls = 0
         self.unlocked_saves = 0
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
         self.lock_depth += 1
+        self.lock_entries += 1
         try:
             with self.inner.lock():
                 yield
@@ -463,6 +465,119 @@ def test_given_ringing_or_snoozed_alarms_when_dismissing_then_state_rules_apply(
         with pytest.raises(InvalidAlarmStateError):
             service.dismiss_alarm(alarm_id)
         assert store.load_all() == before
+
+
+def test_given_mixed_alarms_when_bulk_dismissing_then_eligible_change_under_one_lock() -> None:
+    initial = [
+        _alarm("11111111", AlarmStatus.SCHEDULED),
+        _alarm("22222222", AlarmStatus.RINGING),
+        _alarm("33333333", AlarmStatus.SNOOZED),
+        _alarm("44444444", AlarmStatus.DISMISSED),
+        _alarm("55555555", AlarmStatus.CANCELLED),
+    ]
+    inner = InMemoryAlarmStore(initial)
+    tracking = TrackingStore(inner)
+    service = AlarmService(
+        tracking,
+        clock=FakeClock(datetime(2026, 12, 22, 10, 0, tzinfo=UTC)),
+    )
+
+    preview_ids = service.dismissable_alarm_ids()
+    assert preview_ids == ["22222222", "33333333"]
+    assert tracking.lock_entries == 0
+
+    count = service.dismiss_alarms(preview_ids)
+
+    assert count == 2
+    assert tracking.lock_entries == 1
+    assert tracking.save_calls == 1
+    assert tracking.unlocked_saves == 0
+    statuses = {alarm.id: alarm.status for alarm in inner.load_all()}
+    assert statuses == {
+        "11111111": AlarmStatus.SCHEDULED,
+        "22222222": AlarmStatus.DISMISSED,
+        "33333333": AlarmStatus.DISMISSED,
+        "44444444": AlarmStatus.DISMISSED,
+        "55555555": AlarmStatus.CANCELLED,
+    }
+
+
+def test_given_mixed_alarms_when_bulk_cancelling_then_active_change_under_one_lock() -> None:
+    initial = [
+        _alarm("11111111", AlarmStatus.SCHEDULED),
+        _alarm("22222222", AlarmStatus.RINGING),
+        _alarm("33333333", AlarmStatus.SNOOZED),
+        _alarm("44444444", AlarmStatus.DISMISSED),
+        _alarm("55555555", AlarmStatus.CANCELLED),
+    ]
+    inner = InMemoryAlarmStore(initial)
+    tracking = TrackingStore(inner)
+    service = AlarmService(
+        tracking,
+        clock=FakeClock(datetime(2026, 12, 22, 10, 0, tzinfo=UTC)),
+    )
+
+    preview_ids = service.cancellable_alarm_ids()
+    assert preview_ids == ["11111111", "22222222", "33333333"]
+    assert tracking.lock_entries == 0
+
+    count = service.cancel_alarms(preview_ids)
+
+    assert count == 3
+    assert tracking.lock_entries == 1
+    assert tracking.save_calls == 1
+    assert tracking.unlocked_saves == 0
+    statuses = {alarm.id: alarm.status for alarm in inner.load_all()}
+    assert statuses == {
+        "11111111": AlarmStatus.CANCELLED,
+        "22222222": AlarmStatus.CANCELLED,
+        "33333333": AlarmStatus.CANCELLED,
+        "44444444": AlarmStatus.DISMISSED,
+        "55555555": AlarmStatus.CANCELLED,
+    }
+
+
+def test_given_ineligible_or_unknown_ids_when_bulk_acting_then_skips_and_skips_empty_save() -> None:
+    initial = [
+        _alarm("11111111", AlarmStatus.SCHEDULED),
+        _alarm("22222222", AlarmStatus.RINGING),
+        _alarm("33333333", AlarmStatus.SNOOZED),
+        _alarm("44444444", AlarmStatus.CANCELLED),
+    ]
+    inner = InMemoryAlarmStore(initial)
+    tracking = TrackingStore(inner)
+    service = AlarmService(tracking, clock=FakeClock(datetime(2026, 12, 22, 10, 0, tzinfo=UTC)))
+
+    count = service.dismiss_alarms(["22222222", "11111111", "33333333", "ffffffff"])
+
+    assert count == 2
+    assert tracking.lock_entries == 1
+    assert tracking.save_calls == 1
+    statuses = {alarm.id: alarm.status for alarm in inner.load_all()}
+    assert statuses["11111111"] is AlarmStatus.SCHEDULED
+    assert statuses["22222222"] is AlarmStatus.DISMISSED
+    assert statuses["33333333"] is AlarmStatus.DISMISSED
+    assert statuses["44444444"] is AlarmStatus.CANCELLED
+
+    inner_empty = InMemoryAlarmStore(
+        [
+            _alarm("11111111", AlarmStatus.SCHEDULED),
+            _alarm("44444444", AlarmStatus.CANCELLED),
+        ]
+    )
+    tracking_empty = TrackingStore(inner_empty)
+    service_empty = AlarmService(
+        tracking_empty,
+        clock=FakeClock(datetime(2026, 12, 22, 10, 0, tzinfo=UTC)),
+    )
+
+    assert service_empty.dismiss_alarms(["11111111", "44444444", "ffffffff"]) == 0
+    assert tracking_empty.lock_entries == 1
+    assert tracking_empty.save_calls == 0
+    assert [alarm.status for alarm in inner_empty.load_all()] == [
+        AlarmStatus.SCHEDULED,
+        AlarmStatus.CANCELLED,
+    ]
 
 
 def test_given_due_alarms_when_polling_then_rings_once_in_order_and_persists() -> None:

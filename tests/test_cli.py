@@ -4,15 +4,19 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from alrm.cli import main
+from alrm.cli.presenter import format_duration
 from alrm.internal.store import JsonAlarmStore
-from alrm.types import Alarm, AlarmStatus
+from alrm.service import AlarmService
+from alrm.types import Alarm, AlarmStatus, AlarmStore
 
 
 class FakeClock:
@@ -21,6 +25,81 @@ class FakeClock:
 
     def now(self) -> datetime:
         return self.current
+
+
+class SteppedClock:
+    def __init__(self, times: list[datetime]) -> None:
+        self._times = times
+        self._index = 0
+
+    def now(self) -> datetime:
+        value = self._times[min(self._index, len(self._times) - 1)]
+        self._index += 1
+        return value
+
+
+class FakeTTYStdin:
+    def __init__(
+        self,
+        response: str = "",
+        *,
+        interrupt: bool = False,
+        on_read: Callable[[], None] | None = None,
+    ) -> None:
+        self.response = response
+        self.interrupt = interrupt
+        self.on_read = on_read
+        self.read_calls = 0
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self) -> str:
+        self.read_calls += 1
+        if self.on_read is not None:
+            self.on_read()
+        if self.interrupt:
+            raise KeyboardInterrupt
+        return self.response
+
+
+class FakeNonTTYStdin:
+    def __init__(self, response: str = "") -> None:
+        self.response = response
+        self.read_calls = 0
+
+    def isatty(self) -> bool:
+        return False
+
+    def readline(self) -> str:
+        self.read_calls += 1
+        return self.response
+
+
+class LockTrackingStore:
+    def __init__(self, inner: AlarmStore) -> None:
+        self.inner = inner
+        self.lock_depth = 0
+        self.lock_entries = 0
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.lock_depth += 1
+        self.lock_entries += 1
+        try:
+            with self.inner.lock():
+                yield
+        finally:
+            self.lock_depth -= 1
+
+    def lock(self) -> AbstractContextManager[None]:
+        return self._locked()
+
+    def load_all(self) -> list[Alarm]:
+        return self.inner.load_all()
+
+    def save_all(self, alarms: Sequence[Alarm]) -> None:
+        self.inner.save_all(alarms)
 
 
 def _clock() -> FakeClock:
@@ -44,6 +123,21 @@ def _alarm(
 
 def _seed(state_path: Path, alarms: Sequence[Alarm]) -> None:
     JsonAlarmStore(state_path).save_all(alarms)
+
+
+def _mixed_bulk_state() -> list[Alarm]:
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    return [
+        _alarm("11111111", AlarmStatus.SCHEDULED, trigger),
+        _alarm("22222222", AlarmStatus.RINGING, trigger),
+        _alarm("33333333", AlarmStatus.SNOOZED, trigger),
+        _alarm("44444444", AlarmStatus.DISMISSED, trigger),
+        _alarm("55555555", AlarmStatus.CANCELLED, trigger),
+    ]
+
+
+def _statuses(state_path: Path) -> dict[str, AlarmStatus]:
+    return {alarm.id: alarm.status for alarm in JsonAlarmStore(state_path).load_all()}
 
 
 def test_given_set_when_json_then_emits_alarm_envelope(
@@ -454,6 +548,351 @@ def test_given_dismiss_when_json_then_state_rules_apply(
     assert code == 1
     assert captured.err == ""
     assert json.loads(captured.out)["error"]["code"] == "INVALID_ALARM_STATE"
+
+
+def test_given_bulk_dismiss_yes_human_then_dismisses_eligible_and_prints_count(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+
+    code = main(["--store", str(state_path), "dismiss", "--all", "--yes"], clock=_clock())
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out == "Dismissed 2 alarms.\n"
+    assert captured.err == ""
+    assert _statuses(state_path) == {
+        "11111111": AlarmStatus.SCHEDULED,
+        "22222222": AlarmStatus.DISMISSED,
+        "33333333": AlarmStatus.DISMISSED,
+        "44444444": AlarmStatus.DISMISSED,
+        "55555555": AlarmStatus.CANCELLED,
+    }
+
+
+def test_given_bulk_cancel_yes_json_then_emits_action_count_and_cancels(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+
+    code = main(
+        ["--store", str(state_path), "cancel", "--all", "--yes", "--json"],
+        clock=_clock(),
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.err == ""
+    assert json.loads(captured.out) == {"action": "cancel", "count": 3}
+    assert _statuses(state_path) == {
+        "11111111": AlarmStatus.CANCELLED,
+        "22222222": AlarmStatus.CANCELLED,
+        "33333333": AlarmStatus.CANCELLED,
+        "44444444": AlarmStatus.DISMISSED,
+        "55555555": AlarmStatus.CANCELLED,
+    }
+
+
+def test_given_bulk_zero_matches_then_succeeds_without_prompt_or_yes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing_path = tmp_path / "missing.json"
+
+    code = main(
+        ["--store", str(missing_path), "dismiss", "--all", "--json"],
+        clock=_clock(),
+    )
+    json_captured = capsys.readouterr()
+    assert code == 0
+    assert json_captured.err == ""
+    assert json.loads(json_captured.out) == {"action": "dismiss", "count": 0}
+    assert not missing_path.exists()
+    assert not missing_path.with_name("missing.json.lock").exists()
+
+    state_path = tmp_path / "alarms.json"
+    _seed(
+        state_path,
+        [_alarm("44444444", AlarmStatus.DISMISSED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC))],
+    )
+    code = main(["--store", str(state_path), "cancel", "--all"], clock=_clock())
+    human_captured = capsys.readouterr()
+    assert code == 0
+    assert human_captured.out == "Cancelled 0 alarms.\n"
+    assert human_captured.err == ""
+    assert _statuses(state_path) == {"44444444": AlarmStatus.DISMISSED}
+
+
+def test_given_bulk_tty_when_answer_is_yes_then_confirms_and_acts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for index, response in enumerate(["y\n", "YES\n", " y \n"]):
+        state_path = tmp_path / f"alarms-{index}.json"
+        _seed(
+            state_path,
+            [
+                _alarm("22222222", AlarmStatus.RINGING, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+                _alarm("33333333", AlarmStatus.SNOOZED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+            ],
+        )
+        fake_stdin = FakeTTYStdin(response)
+        monkeypatch.setattr("sys.stdin", fake_stdin)
+
+        code = main(["--store", str(state_path), "dismiss", "--all"], clock=_clock())
+
+        captured = capsys.readouterr()
+        assert code == 0
+        assert captured.out == "Dismissed 2 alarms.\n"
+        assert captured.err == "Dismiss 2 alarms? [y/N] "
+        assert fake_stdin.read_calls == 1
+        assert set(_statuses(state_path).values()) == {AlarmStatus.DISMISSED}
+
+
+def test_given_bulk_tty_when_declined_or_eof_or_interrupted_then_aborts_no_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cases = [
+        ("n\n", False, "Dismiss 2 alarms? [y/N] Aborted.\n"),
+        ("\n", False, "Dismiss 2 alarms? [y/N] Aborted.\n"),
+        ("maybe\n", False, "Dismiss 2 alarms? [y/N] Aborted.\n"),
+        ("", False, "Dismiss 2 alarms? [y/N] Aborted.\n"),
+        ("", True, "Dismiss 2 alarms? [y/N] \nAborted.\n"),
+    ]
+    for index, (response, interrupt, expected_err) in enumerate(cases):
+        state_path = tmp_path / f"decline-{index}.json"
+        _seed(
+            state_path,
+            [
+                _alarm("22222222", AlarmStatus.RINGING, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+                _alarm("33333333", AlarmStatus.SNOOZED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+                _alarm("11111111", AlarmStatus.SCHEDULED, datetime(2026, 12, 22, 9, 0, tzinfo=UTC)),
+            ],
+        )
+        before = state_path.read_bytes()
+        fake_stdin = FakeTTYStdin(response, interrupt=interrupt)
+        monkeypatch.setattr("sys.stdin", fake_stdin)
+
+        code = main(["--store", str(state_path), "dismiss", "--all"], clock=_clock())
+
+        captured = capsys.readouterr()
+        assert code == 0
+        assert captured.out == ""
+        assert captured.err == expected_err
+        assert fake_stdin.read_calls == 1
+        assert state_path.read_bytes() == before
+
+
+def test_given_bulk_positive_without_yes_when_json_or_non_tty_then_fails_before_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+    before = state_path.read_bytes()
+
+    tty_stdin = FakeTTYStdin("y\n")
+    monkeypatch.setattr("sys.stdin", tty_stdin)
+    code = main(
+        ["--store", str(state_path), "dismiss", "--all", "--json"],
+        clock=_clock(),
+    )
+    json_captured = capsys.readouterr()
+    assert code == 2
+    assert json_captured.err == ""
+    error = json.loads(json_captured.out)["error"]
+    assert error["code"] == "INVALID_ALARM"
+    assert "--yes" in error["message"]
+    assert tty_stdin.read_calls == 0
+    assert state_path.read_bytes() == before
+
+    non_tty_stdin = FakeNonTTYStdin("y\n")
+    monkeypatch.setattr("sys.stdin", non_tty_stdin)
+    code = main(
+        ["--store", str(state_path), "cancel", "--all"],
+        clock=_clock(),
+    )
+    human_captured = capsys.readouterr()
+    assert code == 2
+    assert human_captured.out == ""
+    assert human_captured.err.startswith("error: ")
+    assert "--yes" in human_captured.err
+    assert non_tty_stdin.read_calls == 0
+    assert state_path.read_bytes() == before
+
+
+def test_given_cancel_or_dismiss_when_target_and_all_invalid_then_error_no_change(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+    before = state_path.read_bytes()
+
+    for arguments in [
+        ["cancel"],
+        ["dismiss"],
+        ["cancel", "11111111", "--all", "--yes"],
+        ["dismiss", "11111111", "--all", "--yes"],
+    ]:
+        code = main(
+            ["--store", str(state_path), *arguments, "--json"],
+            clock=_clock(),
+        )
+        captured = capsys.readouterr()
+        assert code == 2
+        assert captured.err == ""
+        error = json.loads(captured.out)["error"]
+        assert error["code"] == "INVALID_ALARM"
+        assert "exactly one" in error["message"]
+        assert state_path.read_bytes() == before
+
+
+def test_given_single_target_when_non_tty_then_never_prompts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    _seed(
+        state_path,
+        [
+            _alarm("11111111", AlarmStatus.SCHEDULED, trigger),
+            _alarm("22222222", AlarmStatus.RINGING, trigger),
+        ],
+    )
+    fake_stdin = FakeNonTTYStdin("y\n")
+    monkeypatch.setattr("sys.stdin", fake_stdin)
+
+    assert main(["--store", str(state_path), "cancel", "11111111"], clock=_clock()) == 0
+    cancel_captured = capsys.readouterr()
+    assert cancel_captured.out.startswith("cancelled 11111111 ")
+    assert cancel_captured.err == ""
+
+    assert main(["--store", str(state_path), "dismiss", "22222222"], clock=_clock()) == 0
+    dismiss_captured = capsys.readouterr()
+    assert dismiss_captured.out.startswith("dismissed 22222222 ")
+    assert dismiss_captured.err == ""
+    assert fake_stdin.read_calls == 0
+
+
+def test_given_bulk_prompt_when_race_changes_alarms_then_only_counted_eligible_ids_act(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    trigger = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    _seed(
+        state_path,
+        [
+            _alarm("aaaaaaaa", AlarmStatus.RINGING, trigger),
+            _alarm("bbbbbbbb", AlarmStatus.SNOOZED, trigger),
+            _alarm("cccccccc", AlarmStatus.SCHEDULED, trigger),
+        ],
+    )
+    inner = JsonAlarmStore(state_path)
+    wrapped = LockTrackingStore(inner)
+    service = AlarmService(wrapped, clock=_clock())
+    observed_depths: list[int] = []
+
+    def fake_create_service(*args: object, **kwargs: object) -> AlarmService:
+        return service
+
+    monkeypatch.setattr("alrm.cli.create_alarm_service", fake_create_service)
+
+    def mutate_during_prompt() -> None:
+        observed_depths.append(wrapped.lock_depth)
+        alarms = inner.load_all()
+        updated = [
+            replace(alarm, status=AlarmStatus.DISMISSED) if alarm.id == "aaaaaaaa" else alarm
+            for alarm in alarms
+        ]
+        updated.append(_alarm("dddddddd", AlarmStatus.RINGING, trigger, "New"))
+        inner.save_all(updated)
+
+    fake_stdin = FakeTTYStdin("y\n", on_read=mutate_during_prompt)
+    monkeypatch.setattr("sys.stdin", fake_stdin)
+
+    code = main(["--store", str(state_path), "dismiss", "--all"], clock=_clock())
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out == "Dismissed 1 alarm.\n"
+    assert captured.err == "Dismiss 2 alarms? [y/N] "
+    assert observed_depths == [0]
+    assert wrapped.lock_depth == 0
+    assert wrapped.lock_entries == 1
+    assert _statuses(state_path) == {
+        "aaaaaaaa": AlarmStatus.DISMISSED,
+        "bbbbbbbb": AlarmStatus.DISMISSED,
+        "cccccccc": AlarmStatus.SCHEDULED,
+        "dddddddd": AlarmStatus.RINGING,
+    }
+
+
+def test_given_clear_when_run_then_errors_with_bulk_suggestions_and_no_change(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state_path = tmp_path / "alarms.json"
+    _seed(state_path, _mixed_bulk_state())
+    before = state_path.read_bytes()
+
+    code = main(["--store", str(state_path), "clear"], clock=_clock())
+    human = capsys.readouterr()
+    assert code == 2
+    assert human.out == ""
+    assert human.err.startswith("error: ")
+    assert "dismiss --all" in human.err
+    assert "cancel --all" in human.err
+    assert state_path.read_bytes() == before
+
+    code = main(["--store", str(state_path), "clear", "--json"], clock=_clock())
+    json_output = capsys.readouterr()
+    assert code == 2
+    assert json_output.err == ""
+    error = json.loads(json_output.out)["error"]
+    assert error["code"] == "INVALID_ALARM"
+    assert "dismiss --all" in error["message"]
+    assert "cancel --all" in error["message"]
+    assert state_path.read_bytes() == before
+
+
+def test_given_remaining_fraction_when_formatting_then_rounds_up_to_whole_second(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert format_duration(timedelta(microseconds=1)) == "1s"
+    assert format_duration(timedelta(seconds=1)) == "1s"
+    assert format_duration(timedelta(seconds=1, microseconds=1)) == "2s"
+    assert format_duration(timedelta(seconds=59, microseconds=1)) == "1m"
+    assert format_duration(timedelta(0)) == "0s"
+
+    state_path = tmp_path / "alarms.json"
+    start = datetime(2026, 12, 22, 10, 0, 0, tzinfo=UTC)
+    clock = SteppedClock([start, start + timedelta(milliseconds=1)])
+
+    code = main(
+        ["--store", str(state_path), "set", "1s", "--tz", "UTC"],
+        clock=clock,
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[1] == "Rings in 1s. alrm watch must be running to hear it."
+    assert "Rings in 0s" not in captured.out
 
 
 def test_given_env_store_and_store_flag_when_setting_then_precedence_applies(
